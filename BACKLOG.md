@@ -9,6 +9,9 @@ Ordered queue for the autonomous dev loop. Top unchecked item is next. Loop chec
 - [x] **Empty vs loading state** — each tab (sprint/epics/repository) shows nothing distinguishable when the cache is empty vs when a real fetch returned zero items. Add a clear empty-state message per tab (e.g. "No active sprint — press r to refresh"). Cover with a widget test.
 - [x] **Keybinding discoverability** — verify the Textual footer shows the active key bindings; if not visible or unclear, make the available keys (1/2/3, r, R, o, y, :, q) discoverable. Adjust the smoke test if needed.
 - [x] **Summary ellipsis** (UX-generated) — long sprint summaries now truncate with … instead of hard-clipping mid-word.
+- [x] **Priority sub-sort** (UX-generated) — sprint tickets sort by priority severity, not alphabetically.
+- [x] **Epic progress bar** (UX-generated) — epics show a block progress bar + percent.
+- [x] **PR review-status marker** (UX-generated) — PR tree leaves show approved/changes/pending + draft.
 
 ## Notes
 
