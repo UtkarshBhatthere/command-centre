@@ -152,3 +152,47 @@ class JiraSource:
                 }
             )
         return out
+
+    async def fetch_epics(self) -> dict[str, Any]:
+        async with httpx.AsyncClient(auth=self._auth(), timeout=_TIMEOUT) as client:
+            url = f"{self.creds.base_url}/rest/api/3/search"
+            resp = await client.get(
+                url, params={"jql": self.epics_jql, "fields": "summary,status"}
+            )
+            resp.raise_for_status()
+            epic_issues = resp.json().get("issues", [])
+
+            epics: list[dict] = []
+            for issue in epic_issues:
+                fields = issue["fields"]
+                children_resp = await client.get(
+                    url,
+                    params={
+                        "jql": f"parent = {issue['key']}",
+                        "fields": "status",
+                    },
+                )
+                children_resp.raise_for_status()
+                children = children_resp.json().get("issues", [])
+                done = sum(
+                    1
+                    for c in children
+                    if (((c.get("fields") or {}).get("status") or {}).get(
+                        "statusCategory"
+                    ) or {}).get("key")
+                    == "done"
+                )
+                epics.append(
+                    {
+                        "key": issue["key"],
+                        "summary": fields.get("summary", ""),
+                        "status": (fields.get("status") or {}).get("name", ""),
+                        "children_total": len(children),
+                        "children_done": done,
+                        "url": f"{self.creds.base_url}/browse/{issue['key']}",
+                    }
+                )
+
+            payload = {"epics": epics}
+            self.cache.save("epics", payload)
+            return payload

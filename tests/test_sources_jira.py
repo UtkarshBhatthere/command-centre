@@ -82,3 +82,52 @@ async def test_fetch_sprint_no_active(fixture_json, tmp_path):
     payload = await source.fetch_sprint()
     assert payload["active_sprint_id"] is None
     assert payload["tickets"] == []
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_fetch_epics_with_progress(fixture_json, tmp_path):
+    respx.get(f"{BASE}/rest/api/3/field").mock(
+        return_value=httpx.Response(200, json=fixture_json("jira_fields.json"))
+    )
+    respx.get(f"{BASE}/rest/api/3/search").mock(
+        side_effect=[
+            httpx.Response(200, json=fixture_json("jira_epics.json")),
+            # Children of CEPH-1100: 2 done out of 3.
+            httpx.Response(
+                200,
+                json={
+                    "issues": [
+                        {"fields": {"status": {"statusCategory": {"key": "done"}}}},
+                        {"fields": {"status": {"statusCategory": {"key": "done"}}}},
+                        {"fields": {"status": {"statusCategory": {"key": "indeterminate"}}}},
+                    ]
+                },
+            ),
+            # Children of CEPH-1101: 0 done out of 1.
+            httpx.Response(
+                200,
+                json={
+                    "issues": [
+                        {"fields": {"status": {"statusCategory": {"key": "new"}}}},
+                    ]
+                },
+            ),
+        ]
+    )
+
+    from command_centre.cache import Cache
+    from command_centre.sources.jira import JiraSource
+
+    source = JiraSource(
+        board_id=1234,
+        project_key="CEPH",
+        epics_jql="project = CEPH AND issuetype = Epic",
+        cache=Cache(tmp_path),
+    )
+    payload = await source.fetch_epics()
+    assert [e["key"] for e in payload["epics"]] == ["CEPH-1100", "CEPH-1101"]
+    e0 = payload["epics"][0]
+    assert e0["children_total"] == 3 and e0["children_done"] == 2
+    e1 = payload["epics"][1]
+    assert e1["children_total"] == 1 and e1["children_done"] == 0
