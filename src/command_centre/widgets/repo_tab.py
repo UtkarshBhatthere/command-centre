@@ -6,6 +6,17 @@ from textual.containers import Vertical
 from textual.widgets import Label, Tree
 
 
+def pr_label(pr: dict) -> str:
+    decision = pr.get("review_decision")
+    marker = {
+        "APPROVED": "✓",
+        "CHANGES_REQUESTED": "✗",
+        "REVIEW_REQUIRED": "·",
+    }.get(decision, "·")  # None or unknown → pending dot
+    draft = " (draft)" if pr.get("is_draft") else ""
+    return f"{marker} PR #{pr['number']}{draft}  {pr['title']}  [{pr['role']}]"
+
+
 class RepoTab(Vertical):
     DEFAULT_CSS = "RepoTab { padding: 0 1; }"
 
@@ -28,7 +39,7 @@ class RepoTab(Vertical):
             node = tree.root.add(label, data=repo, expand=False)
             for pr in repo.get("prs", []):
                 node.add_leaf(
-                    f"PR  #{pr['number']}  {pr['title']}  [{pr['role']}]",
+                    pr_label(pr),
                     data={"kind": "pr", "repo": repo["name"], **pr},
                 )
             for issue in repo.get("issues", []):
@@ -52,6 +63,16 @@ class RepoTab(Vertical):
     def repo_labels(self) -> list[str]:
         tree = self.query_one(Tree)
         return [str(n.label) for n in tree.root.children]
+
+    def pr_leaf_labels(self) -> list[str]:
+        tree = self.query_one(Tree)
+        out = []
+        for repo_node in tree.root.children:
+            for leaf in repo_node.children:
+                data = leaf.data or {}
+                if data.get("kind") == "pr":
+                    out.append(str(leaf.label))
+        return out
 
     def selected_item(self) -> dict | None:
         tree = self.query_one(Tree)
