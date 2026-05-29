@@ -9,7 +9,7 @@ from typing import Any
 
 from textual.app import App, ComposeResult
 from textual.containers import Vertical
-from textual.widgets import Footer, Header, TabbedContent, TabPane
+from textual.widgets import Footer, Header, Static, TabbedContent, TabPane
 
 from command_centre.cache import Cache
 from command_centre.config import Config, ConfigError, load_config, save_config
@@ -56,6 +56,7 @@ class DashboardApp(App):
         self.detail = DetailPane()
         self.cmdbar = CommandBar()
         self.cmdbar.display = False
+        self._status_line = Static(self._status_text(), id="status-line")
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
@@ -68,6 +69,7 @@ class DashboardApp(App):
                 yield RepoTab(self._build_repo_payload())
         yield self.detail
         yield self.cmdbar
+        yield self._status_line
         yield Footer()
 
     def _build_repo_payload(self) -> dict[str, Any]:
@@ -134,6 +136,27 @@ class DashboardApp(App):
             pane = tabs.get_pane(tab_id)
             pane.remove_children()
             pane.mount(factory())
+        self._status_line.update(self._status_text())
+
+    def _status_text(self) -> str:
+        def fmt(seconds: float | None) -> str:
+            if seconds is None:
+                return "n/a"
+            if seconds < 60:
+                return f"{int(seconds)}s ago"
+            if seconds < 3600:
+                return f"{int(seconds / 60)}m ago"
+            return f"{int(seconds / 3600)}h ago"
+
+        jira_age = self.cache.age_seconds("sprint")
+        # Use newest repo cache as github age.
+        gh_ages = [
+            self.cache.age_seconds(repo_cache_key(r))
+            for r in self.config.github.repos
+        ]
+        gh_ages = [a for a in gh_ages if a is not None]
+        gh = min(gh_ages) if gh_ages else None
+        return f"Jira: {fmt(jira_age)} | GH: {fmt(gh)}"
 
     # ── command bar handling ──────────────────────────────────
 
