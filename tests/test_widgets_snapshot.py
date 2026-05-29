@@ -193,6 +193,62 @@ async def test_sprint_tab_non_empty_has_no_empty_message():
         assert tab.empty_message() is None
 
 
+# ---------------------------------------------------------------------------
+# Summary truncation tests
+# ---------------------------------------------------------------------------
+
+LONG_SUMMARY = "rbd: fix mirroring state machine under network partition and leader election"  # 74 chars
+
+
+class _SprintLongSummaryApp(App):
+    def compose(self) -> ComposeResult:
+        yield SprintTab(
+            {
+                "sprint_name": "CEPH Sprint 99",
+                "tickets": [
+                    {
+                        "key": "CEPH-9999",
+                        "summary": LONG_SUMMARY,
+                        "status": "To Do",
+                        "status_category": "new",
+                        "priority": "Medium",
+                        "story_points": None,
+                        "epic_key": None,
+                        "url": "https://example/CEPH-9999",
+                    }
+                ],
+            }
+        )
+
+
+@pytest.mark.asyncio
+async def test_summary_truncated_with_ellipsis():
+    """A summary longer than 60 chars must be truncated with '…' and fit within 60 chars."""
+    app = _SprintLongSummaryApp()
+    async with app.run_test() as pilot:
+        tab = app.query_one(SprintTab)
+        rows = tab.rows()
+        assert rows, "Expected at least one row"
+        summary_cell = str(rows[0][4])  # Summary is column index 4
+        assert len(summary_cell) <= 60, f"Cell too long ({len(summary_cell)}): {summary_cell!r}"
+        assert summary_cell.endswith("…"), f"No ellipsis: {summary_cell!r}"
+
+
+@pytest.mark.asyncio
+async def test_short_summary_not_truncated():
+    """A summary of 60 chars or fewer must pass through unchanged (no trailing '…')."""
+    app = _SprintApp()
+    async with app.run_test() as pilot:
+        tab = app.query_one(SprintTab)
+        rows = tab.rows()
+        # SAMPLE has "microceph crashloop" (19 chars) and "csi snapshot" (12 chars)
+        summaries = [str(r[4]) for r in rows]
+        assert "microceph crashloop" in summaries, f"Short summary altered: {summaries}"
+        assert "csi snapshot" in summaries, f"Short summary altered: {summaries}"
+        for s in summaries:
+            assert not s.endswith("…"), f"Short summary got truncated: {s!r}"
+
+
 class _EpicsEmptyApp(App):
     def compose(self) -> ComposeResult:
         yield EpicsTab({"epics": []})

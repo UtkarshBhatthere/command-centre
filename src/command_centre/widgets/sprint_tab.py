@@ -8,6 +8,21 @@ from textual.widgets import DataTable, Label
 
 _STATUS_ORDER = {"In Progress": 0, "In Review": 1, "To Do": 2}
 
+_SUMMARY_MAX = 60
+
+
+def _truncate(text: str | None, max_len: int = _SUMMARY_MAX) -> str:
+    """Return text truncated to max_len chars with a trailing '…', or unchanged if short enough.
+
+    Empty/None-safe: returns "" for falsy input.
+    No truncation when len(text) <= max_len.
+    """
+    if not text:
+        return ""
+    if len(text) <= max_len:
+        return text
+    return text[: max_len - 1] + "…"
+
 
 class SprintTab(Vertical):
     DEFAULT_CSS = """
@@ -29,7 +44,7 @@ class SprintTab(Vertical):
                 t["status"],
                 t["priority"],
                 "—" if t["story_points"] is None else f"{t['story_points']:g}",
-                t["summary"],
+                _truncate(t["summary"]),
                 key=t["key"],
             )
         yield table
