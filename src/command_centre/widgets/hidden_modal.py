@@ -26,14 +26,21 @@ class HiddenModal(ModalScreen):
     BINDINGS = [Binding("escape", "dismiss_modal", "Close")]
 
     DEFAULT_CSS = """
-    HiddenModal { align: center middle; }
-    #hidden-modal {
+    HiddenModal {
+        align: center middle;
+    }
+    HiddenModal > #hidden-modal {
         width: 70;
+        max-width: 90%;
         height: auto;
         max-height: 80%;
         border: thick $accent;
         background: $surface;
         padding: 1 2;
+    }
+    HiddenModal > #hidden-modal > #hidden-list {
+        height: auto;
+        max-height: 20;
     }
     """
 

@@ -162,7 +162,11 @@ async def test_modal_push_does_not_crash(config_path: Path, tmp_path: Path):
         config_path=config_path, cache_root=cache_root, hidden_store=store
     )
     async with app.run_test():
-        await app.push_screen(HiddenModal({"CEPH-1"}, lambda i: None))
+        modal = HiddenModal({"CEPH-1"}, lambda i: None)
+        await app.push_screen(modal)
+        # The CSS selector HiddenModal > #hidden-modal must match the composed
+        # inner container; assert the id exists so a selector typo is caught.
+        modal.query_one("#hidden-modal")
         await app.pop_screen()
 
 
