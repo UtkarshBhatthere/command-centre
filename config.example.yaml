@@ -1,0 +1,15 @@
+jira:
+  project_key: CEPH
+  board_id: 1234
+  epics_jql: 'project = CEPH AND issuetype = Epic AND assignee = currentUser() AND statusCategory != Done'
+
+github:
+  repos:
+    - canonical/microceph
+    - canonical/ceph-csi-operator
+
+ui:
+  default_tab: sprint     # sprint | epics | repository
+  detail_pane: right      # right | bottom | overlay
+  refresh_key: r
+  quit_key: q
