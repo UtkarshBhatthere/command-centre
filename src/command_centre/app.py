@@ -13,6 +13,7 @@ from textual.widgets import Footer, Header, Static, TabbedContent, TabPane
 
 from command_centre.cache import Cache
 from command_centre.config import Config, ConfigError, load_config, save_config
+from command_centre.hidden_store import HiddenStore
 from command_centre.detail.github_fetcher import fetch_issue_detail, fetch_pr_detail
 from command_centre.detail.jira_fetcher import fetch_ticket_detail
 from command_centre.keys import BINDINGS
@@ -21,6 +22,7 @@ from command_centre.sources.jira import JiraSource
 from command_centre.widgets.cmdbar import CommandBar, parse_command
 from command_centre.widgets.detail import DetailPane
 from command_centre.widgets.epics_tab import EpicsTab
+from command_centre.widgets.hidden_modal import HiddenModal
 from command_centre.widgets.repo_tab import RepoTab
 from command_centre.widgets.sprint_tab import SprintTab
 
@@ -38,10 +40,16 @@ class DashboardApp(App):
     #main-row > TabbedContent { width: 1fr; height: 1fr; }
     """
 
-    def __init__(self, config_path: Path = CONFIG_PATH, cache_root: Path = CACHE_ROOT) -> None:
+    def __init__(
+        self,
+        config_path: Path = CONFIG_PATH,
+        cache_root: Path = CACHE_ROOT,
+        hidden_store: HiddenStore | None = None,
+    ) -> None:
         super().__init__()
         self.config_path = config_path
         self.cache = Cache(cache_root)
+        self.hidden_store = hidden_store or HiddenStore()
         self.config: Config = load_config(config_path)
         self.viewer_login = _viewer_login()
         self.jira = JiraSource(
@@ -66,9 +74,9 @@ class DashboardApp(App):
         with Horizontal(id="main-row"):
             with TabbedContent(initial=self.config.ui.default_tab):
                 with TabPane("Sprint", id="sprint"):
-                    yield SprintTab(self.cache.load("sprint"))
+                    yield SprintTab(self._filtered_sprint())
                 with TabPane("Epics", id="epics"):
-                    yield EpicsTab(self.cache.load("epics"))
+                    yield EpicsTab(self._filtered_epics())
                 with TabPane("Repository", id="repository"):
                     yield RepoTab(self._build_repo_payload())
             yield self.detail
@@ -76,11 +84,41 @@ class DashboardApp(App):
         yield self._status_line
         yield Footer()
 
+    # ── hidden-item filtering ─────────────────────────────────
+
+    def _filtered_sprint(self) -> dict[str, Any]:
+        raw = self.cache.load("sprint") or {"sprint_name": None, "tickets": []}
+        h = self.hidden_store.all()
+        raw = dict(raw)
+        raw["tickets"] = [t for t in raw.get("tickets", []) if t["key"] not in h]
+        return raw
+
+    def _filtered_epics(self) -> dict[str, Any]:
+        raw = self.cache.load("epics") or {"epics": []}
+        h = self.hidden_store.all()
+        raw = dict(raw)
+        raw["epics"] = [e for e in raw.get("epics", []) if e["key"] not in h]
+        return raw
+
     def _build_repo_payload(self) -> dict[str, Any]:
+        h = self.hidden_store.all()
         repos = []
         for r in self.config.github.repos:
             cached = self.cache.load(repo_cache_key(r))
-            repos.append(cached or {"name": r, "prs": [], "issues": [], "error": None})
+            repo = cached or {"name": r, "prs": [], "issues": [], "error": None}
+            repo = dict(repo)
+            name = repo.get("name", r)
+            repo["prs"] = [
+                p
+                for p in repo.get("prs", [])
+                if f"{name}#pr#{p['number']}" not in h
+            ]
+            repo["issues"] = [
+                i
+                for i in repo.get("issues", [])
+                if f"{name}#issue#{i['number']}" not in h
+            ]
+            repos.append(repo)
         return {"repos": repos}
 
     # ── actions ───────────────────────────────────────────────
@@ -156,6 +194,37 @@ class DashboardApp(App):
         self.cmdbar.display = True
         self.cmdbar.query_one("#cmd-input").focus()
 
+    async def action_hide_selected(self) -> None:
+        item_id = self._selected_identity()
+        if item_id is None:
+            self.notify("nothing selected", severity="warning")
+            return
+        self.hidden_store.add(item_id)
+        self._reload_tabs()
+        self.notify(f"Hidden {item_id}")
+
+    def _selected_identity(self) -> str | None:
+        """Identity string for the item selected in the active tab, or None."""
+        active = self.query_one(TabbedContent).active
+        widget = self._active_tab_widget()
+        if widget is None:
+            return None
+        if active == "sprint":
+            return widget.selected_key()
+        if active == "epics":
+            epic = widget.selected_epic()
+            return epic["key"] if epic else None
+        if active == "repository":
+            item = widget.selected_item()
+            if not item or "kind" not in item:
+                return None
+            return f"{item['repo']}#{item['kind']}#{item['number']}"
+        return None
+
+    def _unhide(self, item_id: str) -> None:
+        self.hidden_store.remove(item_id)
+        self._reload_tabs()
+
     # ── refresh helpers ───────────────────────────────────────
 
     async def _refresh_jira(self) -> None:
@@ -174,8 +243,8 @@ class DashboardApp(App):
         tabs = self.query_one(TabbedContent)
         # Replace each pane's content.
         for tab_id, factory in (
-            ("sprint", lambda: SprintTab(self.cache.load("sprint"))),
-            ("epics", lambda: EpicsTab(self.cache.load("epics"))),
+            ("sprint", lambda: SprintTab(self._filtered_sprint())),
+            ("epics", lambda: EpicsTab(self._filtered_epics())),
             ("repository", lambda: RepoTab(self._build_repo_payload())),
         ):
             pane = tabs.get_pane(tab_id)
@@ -226,6 +295,8 @@ class DashboardApp(App):
             await self._add_repo(cmd.arg)  # type: ignore[arg-type]
         elif cmd.verb == "rm":
             self._rm_repo(cmd.arg)  # type: ignore[arg-type]
+        elif cmd.verb == "hidden":
+            await self.push_screen(HiddenModal(self.hidden_store.all(), self._unhide))
 
     async def _add_repo(self, repo: str) -> None:
         if repo in self.config.github.repos:

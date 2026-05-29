@@ -37,6 +37,10 @@ def test_parse_tab():
     assert cmd == ParsedCommand(verb="tab", arg="epics")
 
 
+def test_parse_hidden():
+    assert parse_command(":hidden") == ParsedCommand(verb="hidden", arg=None)
+
+
 def test_parse_quit():
     assert parse_command(":q") == ParsedCommand(verb="quit", arg=None)
     assert parse_command(":quit") == ParsedCommand(verb="quit", arg=None)

@@ -43,6 +43,8 @@ def parse_command(line: str) -> ParsedCommand | None:
         if rest not in {"sprint", "epics", "repository"}:
             return None
         return ParsedCommand(verb="tab", arg=rest)
+    if head == "hidden":
+        return ParsedCommand(verb="hidden", arg=None)
     if head in {"q", "quit"}:
         return ParsedCommand(verb="quit", arg=None)
     return None
@@ -68,5 +70,5 @@ class CommandBar(Horizontal):
         yield Label(":")
         yield Input(
             id="cmd-input",
-            placeholder="add owner/repo | rm owner/repo | refresh | tab sprint|epics|repository | q",
+            placeholder="add owner/repo | rm owner/repo | refresh | tab sprint|epics|repository | hidden | q",
         )
