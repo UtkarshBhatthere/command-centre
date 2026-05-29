@@ -1,0 +1,216 @@
+from __future__ import annotations
+
+import asyncio
+import shutil
+import subprocess
+import webbrowser
+from pathlib import Path
+from typing import Any
+
+from textual.app import App, ComposeResult
+from textual.containers import Vertical
+from textual.widgets import Footer, Header, TabbedContent, TabPane
+
+from command_centre.cache import Cache
+from command_centre.config import Config, ConfigError, load_config, save_config
+from command_centre.detail.github_fetcher import fetch_issue_detail, fetch_pr_detail
+from command_centre.detail.jira_fetcher import fetch_ticket_detail
+from command_centre.keys import BINDINGS
+from command_centre.sources.github import GithubSource, repo_cache_key
+from command_centre.sources.jira import JiraSource
+from command_centre.widgets.cmdbar import CommandBar, parse_command
+from command_centre.widgets.detail import DetailPane
+from command_centre.widgets.epics_tab import EpicsTab
+from command_centre.widgets.repo_tab import RepoTab
+from command_centre.widgets.sprint_tab import SprintTab
+
+
+CONFIG_PATH = Path.home() / ".config" / "command-centre" / "config.yaml"
+CACHE_ROOT = Path.home() / ".cache" / "command-centre"
+
+
+class DashboardApp(App):
+    BINDINGS = BINDINGS
+    CSS = """
+    Screen { layout: vertical; }
+    TabbedContent { height: 1fr; }
+    """
+
+    def __init__(self, config_path: Path = CONFIG_PATH, cache_root: Path = CACHE_ROOT) -> None:
+        super().__init__()
+        self.config_path = config_path
+        self.cache = Cache(cache_root)
+        self.config: Config = load_config(config_path)
+        self.viewer_login = _viewer_login()
+        self.jira = JiraSource(
+            board_id=self.config.jira.board_id,
+            project_key=self.config.jira.project_key,
+            epics_jql=self.config.jira.epics_jql,
+            cache=self.cache,
+        )
+        self.github = GithubSource(
+            repos=list(self.config.github.repos),
+            cache=self.cache,
+            viewer_login=self.viewer_login,
+        )
+        self.detail = DetailPane()
+        self.cmdbar = CommandBar()
+        self.cmdbar.display = False
+
+    def compose(self) -> ComposeResult:
+        yield Header(show_clock=False)
+        with TabbedContent(initial=self.config.ui.default_tab):
+            with TabPane("Sprint", id="sprint"):
+                yield SprintTab(self.cache.load("sprint"))
+            with TabPane("Epics", id="epics"):
+                yield EpicsTab(self.cache.load("epics"))
+            with TabPane("Repository", id="repository"):
+                yield RepoTab(self._build_repo_payload())
+        yield self.detail
+        yield self.cmdbar
+        yield Footer()
+
+    def _build_repo_payload(self) -> dict[str, Any]:
+        repos = []
+        for r in self.config.github.repos:
+            cached = self.cache.load(repo_cache_key(r))
+            repos.append(cached or {"name": r, "prs": [], "issues": [], "error": None})
+        return {"repos": repos}
+
+    # ── actions ───────────────────────────────────────────────
+
+    async def action_switch_tab(self, tab_id: str) -> None:
+        self.query_one(TabbedContent).active = tab_id
+
+    async def action_refresh_all(self) -> None:
+        await asyncio.gather(self._refresh_jira(), self._refresh_github())
+        self._reload_tabs()
+
+    async def action_refresh_current(self) -> None:
+        active = self.query_one(TabbedContent).active
+        if active in {"sprint", "epics"}:
+            await self._refresh_jira()
+        else:
+            await self._refresh_github()
+        self._reload_tabs()
+
+    async def action_open_url(self) -> None:
+        url = self._selected_url()
+        if url:
+            webbrowser.open(url)
+
+    async def action_yank(self) -> None:
+        url = self._selected_url()
+        if url:
+            _copy_to_clipboard(url)
+            self.notify("Copied URL")
+
+    async def action_open_cmdbar(self) -> None:
+        self.cmdbar.display = True
+        self.cmdbar.query_one("#cmd-input").focus()
+
+    # ── refresh helpers ───────────────────────────────────────
+
+    async def _refresh_jira(self) -> None:
+        try:
+            await asyncio.gather(self.jira.fetch_sprint(), self.jira.fetch_epics())
+        except Exception as e:  # surface, don't crash UI
+            self.notify(f"Jira: {e}", severity="error")
+
+    async def _refresh_github(self) -> None:
+        try:
+            await self.github.fetch()
+        except Exception as e:
+            self.notify(f"GitHub: {e}", severity="error")
+
+    def _reload_tabs(self) -> None:
+        tabs = self.query_one(TabbedContent)
+        # Replace each pane's content.
+        for tab_id, factory in (
+            ("sprint", lambda: SprintTab(self.cache.load("sprint"))),
+            ("epics", lambda: EpicsTab(self.cache.load("epics"))),
+            ("repository", lambda: RepoTab(self._build_repo_payload())),
+        ):
+            pane = tabs.get_pane(tab_id)
+            pane.remove_children()
+            pane.mount(factory())
+
+    # ── command bar handling ──────────────────────────────────
+
+    async def on_input_submitted(self, event):
+        if event.input.id != "cmd-input":
+            return
+        line = event.value
+        event.input.value = ""
+        self.cmdbar.display = False
+        cmd = parse_command(line if line.startswith(":") else f":{line}")
+        if cmd is None:
+            self.notify(f"unknown command: {line}", severity="warning")
+            return
+        if cmd.verb == "quit":
+            self.exit()
+        elif cmd.verb == "refresh":
+            await self.action_refresh_all()
+        elif cmd.verb == "tab":
+            await self.action_switch_tab(cmd.arg)  # type: ignore[arg-type]
+        elif cmd.verb == "add":
+            await self._add_repo(cmd.arg)  # type: ignore[arg-type]
+        elif cmd.verb == "rm":
+            self._rm_repo(cmd.arg)  # type: ignore[arg-type]
+
+    async def _add_repo(self, repo: str) -> None:
+        if repo in self.config.github.repos:
+            self.notify(f"already tracking {repo}")
+            return
+        self.config.github.repos.append(repo)
+        save_config(self.config_path, self.config)
+        self.github.repos = list(self.config.github.repos)
+        await self._refresh_github()
+        self._reload_tabs()
+        self.notify(f"added {repo}")
+
+    def _rm_repo(self, repo: str) -> None:
+        if repo not in self.config.github.repos:
+            self.notify(f"{repo} not tracked", severity="warning")
+            return
+        self.config.github.repos.remove(repo)
+        save_config(self.config_path, self.config)
+        self.github.repos = list(self.config.github.repos)
+        self.cache.delete(repo_cache_key(repo))
+        self._reload_tabs()
+        self.notify(f"removed {repo}")
+
+    # ── selection / detail ────────────────────────────────────
+
+    def _selected_url(self) -> str | None:
+        # Hooked up in Task 18 (selection → detail wiring).
+        return None
+
+
+def _viewer_login() -> str:
+    """Resolve current `gh` user. Falls back to env GH_USER if `gh` missing or fails."""
+    if shutil.which("gh") is None:
+        import os
+        return os.environ.get("GH_USER", "")
+    try:
+        out = subprocess.run(
+            ["gh", "api", "user", "--jq", ".login"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        )
+        return out.stdout.strip()
+    except Exception:
+        return ""
+
+
+def _copy_to_clipboard(text: str) -> None:
+    for cmd in (["wl-copy"], ["xclip", "-selection", "clipboard"]):
+        if shutil.which(cmd[0]) is None:
+            continue
+        try:
+            subprocess.run(cmd, input=text.encode(), check=True, timeout=2)
+            return
+        except Exception:
+            continue
