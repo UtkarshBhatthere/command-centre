@@ -32,7 +32,7 @@ class GithubSource:
         pr_task = asyncio.create_task(self._gh_json(
             "pr", "list", "--repo", repo,
             "--search", "involves:@me state:open",
-            "--json", "number,title,isDraft,author,reviewDecision,url",
+            "--json", "number,title,isDraft,author,reviewDecision,reviewRequests,url",
         ))
         issue_task = asyncio.create_task(self._gh_json(
             "issue", "list", "--repo", repo,
@@ -46,8 +46,8 @@ class GithubSource:
             self.cache.save(repo_cache_key(repo), payload)
             return payload
 
-        prs = [self._to_pr(p) for p in pr_raw]
-        issues = [self._to_issue(i) for i in issue_raw]
+        prs = [pr for p in pr_raw if (pr := self._to_pr(p)) is not None]
+        issues = [issue for i in issue_raw if (issue := self._to_issue(i)) is not None]
         payload = {"name": repo, "prs": prs, "issues": issues, "error": None}
         self.cache.save(repo_cache_key(repo), payload)
         return payload
@@ -63,9 +63,16 @@ class GithubSource:
             raise _GhError(stderr.decode().strip() or "gh failed")
         return json.loads(stdout or b"[]")
 
-    def _to_pr(self, p: dict) -> dict:
+    def _to_pr(self, p: dict) -> dict | None:
         author = (p.get("author") or {}).get("login", "")
-        role = "author" if author == self.viewer_login else "reviewer"
+        review_requested_logins = [
+            r.get("login") for r in p.get("reviewRequests", [])
+        ]
+        is_author = author == self.viewer_login
+        is_review_requested = self.viewer_login in review_requested_logins
+        if not is_author and not is_review_requested:
+            return None
+        role = "author" if is_author else "reviewer"
         return {
             "number": p["number"],
             "title": p["title"],
@@ -77,7 +84,7 @@ class GithubSource:
             "url": p["url"],
         }
 
-    def _to_issue(self, i: dict) -> dict:
+    def _to_issue(self, i: dict) -> dict | None:
         author = (i.get("author") or {}).get("login", "")
         assignees = [a.get("login") for a in i.get("assignees", [])]
         if author == self.viewer_login:
@@ -85,7 +92,7 @@ class GithubSource:
         elif self.viewer_login in assignees:
             role = "assignee"
         else:
-            role = "mentioned"
+            return None
         return {
             "number": i["number"],
             "title": i["title"],

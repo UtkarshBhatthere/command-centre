@@ -5,6 +5,7 @@
     "isDraft": false,
     "author": {"login": "utkarshbhatt"},
     "reviewDecision": "REVIEW_REQUIRED",
+    "reviewRequests": [],
     "url": "https://github.com/canonical/microceph/pull/421"
   },
   {
@@ -13,6 +14,7 @@
     "isDraft": false,
     "author": {"login": "someone-else"},
     "reviewDecision": null,
+    "reviewRequests": [{"login": "utkarshbhatt"}],
     "url": "https://github.com/canonical/microceph/pull/438"
   }
 ]
