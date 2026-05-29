@@ -1,0 +1,18 @@
+{
+  "issues": [
+    {
+      "key": "CEPH-1100",
+      "fields": {
+        "summary": "26.10 CSI scaling",
+        "status": {"name": "In Progress"}
+      }
+    },
+    {
+      "key": "CEPH-1101",
+      "fields": {
+        "summary": "Perf test harness",
+        "status": {"name": "To Do"}
+      }
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "issues": [
+    {
+      "key": "CEPH-1234",
+      "fields": {
+        "summary": "microceph crashloop on upgrade",
+        "status": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+        "priority": {"name": "High"},
+        "customfield_10016": 3.0,
+        "customfield_10014": "CEPH-1100"
+      }
+    },
+    {
+      "key": "CEPH-1240",
+      "fields": {
+        "summary": "csi snapshot edge case",
+        "status": {"name": "In Review", "statusCategory": {"key": "indeterminate"}},
+        "priority": {"name": "Medium"},
+        "customfield_10016": 2.0,
+        "customfield_10014": null
+      }
+    }
+  ]
+}

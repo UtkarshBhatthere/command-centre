@@ -1,0 +1,9 @@
+[
+  {
+    "number": 88,
+    "title": "osd flap on reboot",
+    "author": {"login": "someone-else"},
+    "assignees": [{"login": "utkarshbhatt"}],
+    "url": "https://github.com/canonical/microceph/issues/88"
+  }
+]
