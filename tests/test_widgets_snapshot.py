@@ -92,3 +92,59 @@ async def test_epics_tab_lists_epics():
         labels = tab.epic_labels()
         assert any("CEPH-1100" in l and "12/18" in l for l in labels)
         assert any("CEPH-1101" in l and "3/9" in l for l in labels)
+
+
+from command_centre.widgets.repo_tab import RepoTab
+
+
+REPOS = {
+    "repos": [
+        {
+            "name": "canonical/microceph",
+            "error": None,
+            "prs": [
+                {
+                    "number": 421,
+                    "title": "fix crashloop",
+                    "state": "OPEN",
+                    "is_draft": False,
+                    "author": "utkarshbhatt",
+                    "role": "author",
+                    "review_decision": "REVIEW_REQUIRED",
+                    "url": "https://github.com/canonical/microceph/pull/421",
+                },
+            ],
+            "issues": [
+                {
+                    "number": 88,
+                    "title": "osd flap",
+                    "state": "open",
+                    "role": "assignee",
+                    "url": "https://github.com/canonical/microceph/issues/88",
+                },
+            ],
+        },
+        {
+            "name": "canonical/charm-microceph",
+            "error": "gh: not authenticated",
+            "prs": [],
+            "issues": [],
+        },
+    ]
+}
+
+
+class _RepoApp(App):
+    def compose(self) -> ComposeResult:
+        yield RepoTab(REPOS)
+
+
+@pytest.mark.asyncio
+async def test_repo_tab_groups_by_repo():
+    app = _RepoApp()
+    async with app.run_test():
+        tab = app.query_one(RepoTab)
+        labels = tab.repo_labels()
+        assert any("canonical/microceph" in l and "(1 PRs, 1 issues)" in l for l in labels)
+        # Repo with error shows error label.
+        assert any("charm-microceph" in l and "ERROR" in l for l in labels)
