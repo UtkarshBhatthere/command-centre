@@ -283,6 +283,10 @@ class DashboardApp(App):
         if widget is None:
             return
         self.detail.display = True
+        # Give the detail pane keyboard focus so its VerticalScroll handles
+        # up/down/pageup/pagedown/home/end natively. escape→action_close_detail
+        # hides it and refocuses the list.
+        self.detail.focus()
         if active == "sprint":
             key = widget.selected_key()
             if not key:

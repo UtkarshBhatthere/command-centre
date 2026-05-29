@@ -169,6 +169,59 @@ async def test_enter_opens_detail_panel(config_path: Path, tmp_path: Path, monke
         assert app.detail.display is True
 
 
+@pytest.mark.asyncio
+async def test_detail_focused_on_open(config_path: Path, tmp_path: Path, monkeypatch):
+    """Opening detail moves keyboard focus to the DetailPane (a VerticalScroll).
+
+    Focusing the pane is what lets native up/down/pageup/pagedown/home/end
+    scroll the detail content. Mirrors test_enter_opens_detail_panel's setup.
+    """
+    cache_root = tmp_path / "cache"
+    cache = Cache(cache_root)
+    cache.save(
+        "sprint",
+        {
+            "active_sprint_id": 1,
+            "sprint_name": "CEPH Sprint 1",
+            "tickets": [
+                {
+                    "key": "CEPH-1",
+                    "summary": "seed ticket",
+                    "status": "To Do",
+                    "status_category": "new",
+                    "priority": "Medium",
+                    "story_points": None,
+                    "epic_key": None,
+                    "url": "https://example/CEPH-1",
+                }
+            ],
+        },
+    )
+
+    async def fake_fetch(key):
+        return {
+            "key": key,
+            "summary": "seed ticket",
+            "status": "To Do",
+            "description": "",
+            "comments": [],
+        }
+
+    monkeypatch.setattr("command_centre.app.fetch_ticket_detail", fake_fetch)
+
+    app = DashboardApp(config_path=config_path, cache_root=cache_root)
+    async with app.run_test() as pilot:
+        from textual.widgets import DataTable
+        table = app.query_one(DataTable)
+        table.focus()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.detail.display is True
+        assert app.focused is app.detail
+        # Sanity: focus left the DataTable so its arrow keys no longer win.
+        assert app.focused is not table
+
+
 def test_command_palette_disabled():
     """ENABLE_COMMAND_PALETTE=False prevents ctrl+p from crowding the footer.
 
