@@ -38,7 +38,7 @@ class SprintTab(Vertical):
 
     def compose(self):
         yield Label(self.header_text(), id="sprint-header")
-        table = DataTable(id="sprint-table", zebra_stripes=True)
+        table = DataTable(id="sprint-table", zebra_stripes=True, cursor_type="row")
         table.add_columns("Key", "Status", "Pri", "SP", "Summary")
         for t in self._sorted_tickets():
             table.add_row(
