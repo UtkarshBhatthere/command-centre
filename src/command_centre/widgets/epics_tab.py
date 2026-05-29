@@ -6,6 +6,15 @@ from textual.containers import Vertical
 from textual.widgets import Label, Tree
 
 
+def progress_label(done: int, total: int, width: int = 10) -> str:
+    if total <= 0:
+        return "—"
+    pct = round(done / total * 100)
+    filled = round(done / total * width)
+    bar = "█" * filled + "░" * (width - filled)
+    return f"{bar} {pct}% ({done}/{total})"
+
+
 class EpicsTab(Vertical):
     DEFAULT_CSS = "EpicsTab { padding: 0 1; }"
 
@@ -20,7 +29,7 @@ class EpicsTab(Vertical):
         for e in epics:
             label = (
                 f"{e['key']}  {e['summary']}  [{e['status']}]  "
-                f"{e['children_done']}/{e['children_total']}"
+                f"{progress_label(e['children_done'], e['children_total'])}"
             )
             tree.root.add(label, data=e, expand=False)
         yield tree
