@@ -272,6 +272,104 @@ async def test_epics_tab_non_empty_has_no_empty_message():
         assert tab.empty_message() is None
 
 
+# ---------------------------------------------------------------------------
+# progress_label unit tests
+# ---------------------------------------------------------------------------
+
+from command_centre.widgets.epics_tab import progress_label
+
+
+def test_progress_label_partial():
+    result = progress_label(3, 9)
+    assert "33%" in result
+    assert "(3/9)" in result
+
+
+def test_progress_label_zero_total():
+    assert progress_label(0, 0) == "—"
+
+
+def test_progress_label_full():
+    result = progress_label(5, 5)
+    assert "100%" in result
+    assert "░" not in result
+
+
+def test_progress_label_width_stable():
+    bar_width = 10  # default width
+    r1 = progress_label(3, 9)
+    r2 = progress_label(1, 9)
+    # Extract the bar portion (first `bar_width` chars of the result)
+    assert r1[:bar_width].count("█") + r1[:bar_width].count("░") == bar_width
+    assert r2[:bar_width].count("█") + r2[:bar_width].count("░") == bar_width
+
+
+@pytest.mark.asyncio
+async def test_epics_tab_label_shows_percent():
+    class _Epics39App(App):
+        def compose(self) -> ComposeResult:
+            yield EpicsTab(
+                {
+                    "epics": [
+                        {
+                            "key": "CEPH-9000",
+                            "summary": "Test epic",
+                            "status": "In Progress",
+                            "children_total": 9,
+                            "children_done": 3,
+                            "url": "https://example/CEPH-9000",
+                        }
+                    ]
+                }
+            )
+
+    app = _Epics39App()
+    async with app.run_test():
+        tab = app.query_one(EpicsTab)
+        labels = tab.epic_labels()
+        assert any("33%" in l for l in labels)
+
+
+# ---------------------------------------------------------------------------
+# pr_label unit tests
+# ---------------------------------------------------------------------------
+
+from command_centre.widgets.repo_tab import pr_label
+
+
+def test_pr_label_approved():
+    result = pr_label({"number": 1, "title": "t", "role": "author", "review_decision": "APPROVED", "is_draft": False})
+    assert "✓" in result
+
+
+def test_pr_label_changes():
+    result = pr_label({"number": 2, "title": "t", "role": "author", "review_decision": "CHANGES_REQUESTED", "is_draft": False})
+    assert "✗" in result
+
+
+def test_pr_label_pending_when_none():
+    result = pr_label({"number": 3, "title": "t", "role": "author", "review_decision": None, "is_draft": False})
+    assert "·" in result
+    assert "✓" not in result
+    assert "✗" not in result
+
+
+def test_pr_label_draft():
+    result = pr_label({"number": 4, "title": "t", "role": "author", "review_decision": None, "is_draft": True})
+    assert "(draft)" in result
+
+
+@pytest.mark.asyncio
+async def test_repo_tab_pr_leaf_shows_marker():
+    # REPOS fixture PR has review_decision="REVIEW_REQUIRED" → maps to "·"
+    app = _RepoApp()
+    async with app.run_test():
+        tab = app.query_one(RepoTab)
+        labels = tab.pr_leaf_labels()
+        assert labels, "Expected at least one PR leaf label"
+        assert any("·" in l for l in labels), f"Expected '·' marker in PR labels: {labels}"
+
+
 class _RepoEmptyApp(App):
     def compose(self) -> ComposeResult:
         yield RepoTab({"repos": []})
@@ -293,3 +391,52 @@ async def test_repo_tab_non_empty_has_no_empty_message():
     async with app.run_test():
         tab = app.query_one(RepoTab)
         assert tab.empty_message() is None
+
+
+# ---------------------------------------------------------------------------
+# Priority sub-sort within a status group
+# ---------------------------------------------------------------------------
+
+_PRIORITY_SUBSORT_PAYLOAD = {
+    "active_sprint_id": 1,
+    "sprint_name": "CEPH Sprint 50",
+    "tickets": [
+        {
+            "key": "CEPH-LOW",
+            "summary": "low priority ticket",
+            "status": "To Do",
+            "status_category": "new",
+            "priority": "Low",
+            "story_points": None,
+            "epic_key": None,
+            "url": "https://example/CEPH-LOW",
+        },
+        {
+            "key": "CEPH-MED",
+            "summary": "medium priority ticket",
+            "status": "To Do",
+            "status_category": "new",
+            "priority": "Medium",
+            "story_points": None,
+            "epic_key": None,
+            "url": "https://example/CEPH-MED",
+        },
+    ],
+}
+
+
+class _PrioritySubsortApp(App):
+    def compose(self) -> ComposeResult:
+        yield SprintTab(_PRIORITY_SUBSORT_PAYLOAD)
+
+
+@pytest.mark.asyncio
+async def test_priority_subsort_within_status():
+    """Within the same status group, Medium must sort before Low (severity order, not alpha)."""
+    app = _PrioritySubsortApp()
+    async with app.run_test():
+        tab = app.query_one(SprintTab)
+        keys = [row[0] for row in tab.rows()]
+        assert keys == ["CEPH-MED", "CEPH-LOW"], (
+            f"Expected Medium before Low, got: {keys}"
+        )

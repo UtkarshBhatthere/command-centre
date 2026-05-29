@@ -8,6 +8,8 @@ from textual.widgets import DataTable, Label
 
 _STATUS_ORDER = {"In Progress": 0, "In Review": 1, "To Do": 2}
 
+_PRIORITY_ORDER = {"Highest": 0, "High": 1, "Medium": 2, "Low": 3, "Lowest": 4}
+
 _SUMMARY_MAX = 60
 
 
@@ -63,7 +65,7 @@ class SprintTab(Vertical):
     def _sorted_tickets(self) -> list[dict]:
         return sorted(
             self.payload.get("tickets", []),
-            key=lambda t: (_STATUS_ORDER.get(t["status"], 99), t.get("priority", "")),
+            key=lambda t: (_STATUS_ORDER.get(t["status"], 99), _PRIORITY_ORDER.get(t.get("priority", ""), 99)),
         )
 
     def empty_message(self) -> str | None:
