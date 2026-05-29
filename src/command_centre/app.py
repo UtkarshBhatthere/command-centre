@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from textual.app import App, ComposeResult
-from textual.containers import Vertical
+from textual.containers import Horizontal, Vertical
 from textual.widgets import Footer, Header, Static, TabbedContent, TabPane
 
 from command_centre.cache import Cache
@@ -34,7 +34,8 @@ class DashboardApp(App):
     ENABLE_COMMAND_PALETTE = False
     CSS = """
     Screen { layout: vertical; }
-    TabbedContent { height: 1fr; }
+    #main-row { height: 1fr; }
+    #main-row > TabbedContent { width: 1fr; height: 1fr; }
     """
 
     def __init__(self, config_path: Path = CONFIG_PATH, cache_root: Path = CACHE_ROOT) -> None:
@@ -62,14 +63,15 @@ class DashboardApp(App):
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
-        with TabbedContent(initial=self.config.ui.default_tab):
-            with TabPane("Sprint", id="sprint"):
-                yield SprintTab(self.cache.load("sprint"))
-            with TabPane("Epics", id="epics"):
-                yield EpicsTab(self.cache.load("epics"))
-            with TabPane("Repository", id="repository"):
-                yield RepoTab(self._build_repo_payload())
-        yield self.detail
+        with Horizontal(id="main-row"):
+            with TabbedContent(initial=self.config.ui.default_tab):
+                with TabPane("Sprint", id="sprint"):
+                    yield SprintTab(self.cache.load("sprint"))
+                with TabPane("Epics", id="epics"):
+                    yield EpicsTab(self.cache.load("epics"))
+                with TabPane("Repository", id="repository"):
+                    yield RepoTab(self._build_repo_payload())
+            yield self.detail
         yield self.cmdbar
         yield self._status_line
         yield Footer()
@@ -270,12 +272,17 @@ class DashboardApp(App):
     async def on_tree_node_selected(self, event) -> None:
         await self._open_detail_for_current()
 
+    async def action_close_detail(self) -> None:
+        self.detail.display = False
+        self._focus_active_tab_widget()
+
     async def _open_detail_for_current(self) -> None:
         tabs = self.query_one(TabbedContent)
         active = tabs.active
         widget = self._active_tab_widget()
         if widget is None:
             return
+        self.detail.display = True
         if active == "sprint":
             key = widget.selected_key()
             if not key:

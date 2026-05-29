@@ -6,12 +6,13 @@ from textual.widgets import Static
 
 class DetailPane(VerticalScroll):
     DEFAULT_CSS = """
-    DetailPane { padding: 1; border-top: solid $accent; height: 12; }
+    DetailPane { width: 60; height: 1fr; border-left: solid $accent; padding: 1; }
     DetailPane > Static { width: 1fr; }
     """
 
     def __init__(self) -> None:
         super().__init__()
+        self.display = False
         self._body = Static("Select a row and press Enter for detail.", id="detail-body")
 
     def compose(self):

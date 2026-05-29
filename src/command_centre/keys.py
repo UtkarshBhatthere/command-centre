@@ -12,6 +12,7 @@ BINDINGS: list[Binding] = [
     Binding("o", "open_url", "Open"),
     Binding("y", "yank", "Yank"),
     Binding("colon", "open_cmdbar", "Cmd", show=False),
+    Binding("escape", "close_detail", "Close detail", show=False),
     Binding("q", "quit", "Quit"),
     Binding("ctrl+c", "quit", "Quit", show=False),
 ]
