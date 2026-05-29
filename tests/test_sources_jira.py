@@ -90,7 +90,7 @@ async def test_fetch_epics_with_progress(fixture_json, tmp_path):
     respx.get(f"{BASE}/rest/api/3/field").mock(
         return_value=httpx.Response(200, json=fixture_json("jira_fields.json"))
     )
-    respx.get(f"{BASE}/rest/api/3/search").mock(
+    respx.post(f"{BASE}/rest/api/3/search/jql").mock(
         side_effect=[
             httpx.Response(200, json=fixture_json("jira_epics.json")),
             # Children of CEPH-1100: 2 done out of 3.

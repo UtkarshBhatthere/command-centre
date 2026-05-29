@@ -155,9 +155,9 @@ class JiraSource:
 
     async def fetch_epics(self) -> dict[str, Any]:
         async with httpx.AsyncClient(auth=self._auth(), timeout=_TIMEOUT) as client:
-            url = f"{self.creds.base_url}/rest/api/3/search"
-            resp = await client.get(
-                url, params={"jql": self.epics_jql, "fields": "summary,status"}
+            url = f"{self.creds.base_url}/rest/api/3/search/jql"
+            resp = await client.post(
+                url, json={"jql": self.epics_jql, "fields": ["summary", "status"]}
             )
             resp.raise_for_status()
             epic_issues = resp.json().get("issues", [])
@@ -165,11 +165,11 @@ class JiraSource:
             epics: list[dict] = []
             for issue in epic_issues:
                 fields = issue["fields"]
-                children_resp = await client.get(
+                children_resp = await client.post(
                     url,
-                    params={
+                    json={
                         "jql": f"parent = {issue['key']}",
-                        "fields": "status",
+                        "fields": ["status"],
                     },
                 )
                 children_resp.raise_for_status()
