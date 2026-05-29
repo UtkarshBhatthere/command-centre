@@ -56,6 +56,7 @@ class DashboardApp(App):
         self.detail = DetailPane()
         self.cmdbar = CommandBar()
         self.cmdbar.display = False
+        self._refreshing = False
         self._status_line = Static(self._status_text(), id="status-line")
 
     def compose(self) -> ComposeResult:
@@ -83,18 +84,59 @@ class DashboardApp(App):
 
     async def action_switch_tab(self, tab_id: str) -> None:
         self.query_one(TabbedContent).active = tab_id
+        self._focus_active_tab_widget()
+
+    def on_mount(self) -> None:
+        self._focus_active_tab_widget()
+
+    def on_tabbed_content_tab_activated(self, event) -> None:
+        self._focus_active_tab_widget()
+
+    def _focus_active_tab_widget(self) -> None:
+        from textual.widgets import DataTable, Tree
+        widget = self._active_tab_widget()
+        if widget is None:
+            return
+        for cls in (DataTable, Tree):
+            try:
+                inner = widget.query_one(cls)
+                inner.focus()
+                return
+            except Exception:
+                continue
 
     async def action_refresh_all(self) -> None:
-        await asyncio.gather(self._refresh_jira(), self._refresh_github())
-        self._reload_tabs()
+        if self._refreshing:
+            self.notify("refresh in progress", severity="warning")
+            return
+        self._refreshing = True
+        self._status_line.update("Refreshing all sources…")
+        try:
+            await asyncio.gather(self._refresh_jira(), self._refresh_github())
+            self._reload_tabs()
+            self.notify("Refreshed")
+        finally:
+            self._refreshing = False
+            self._status_line.update(self._status_text())
 
     async def action_refresh_current(self) -> None:
+        if self._refreshing:
+            self.notify("refresh in progress", severity="warning")
+            return
         active = self.query_one(TabbedContent).active
-        if active in {"sprint", "epics"}:
-            await self._refresh_jira()
-        else:
-            await self._refresh_github()
-        self._reload_tabs()
+        self._refreshing = True
+        label = "Jira" if active in {"sprint", "epics"} else "GitHub"
+        self._status_line.update(f"Refreshing {label}…")
+        try:
+            if active in {"sprint", "epics"}:
+                await self._refresh_jira()
+            else:
+                await self._refresh_github()
+            self._reload_tabs()
+            self.notify(f"Refreshed {label}")
+        finally:
+            self._refreshing = False
+            self._status_line.update(self._status_text())
 
     async def action_open_url(self) -> None:
         url = self._selected_url()
@@ -137,6 +179,7 @@ class DashboardApp(App):
             pane.remove_children()
             pane.mount(factory())
         self._status_line.update(self._status_text())
+        self._focus_active_tab_widget()
 
     def _status_text(self) -> str:
         def fmt(seconds: float | None) -> str:
