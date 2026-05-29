@@ -78,3 +78,24 @@ async def test_active_tab_widget_is_focused_on_mount(config_path: Path, tmp_path
         # Sprint tab is the default; its DataTable should hold focus.
         table = app.query_one(DataTable)
         assert app.focused is table
+
+
+def test_command_palette_disabled():
+    """ENABLE_COMMAND_PALETTE=False prevents ctrl+p from crowding the footer.
+
+    The Textual Footer widget appends the command-palette key at the right
+    side of the footer *regardless* of the binding's show= flag, which was
+    pushing the 'Yank' label off-screen.  Disabling the palette removes that
+    injected key entirely.
+    """
+    assert DashboardApp.ENABLE_COMMAND_PALETTE is False
+
+
+@pytest.mark.asyncio
+async def test_ctrl_p_binding_absent(config_path: Path, tmp_path: Path):
+    """ctrl+p must not appear in the app's active bindings when palette is off."""
+    cache_root = tmp_path / "cache"
+    app = DashboardApp(config_path=config_path, cache_root=cache_root)
+    async with app.run_test():
+        bound_keys = [key for key, _binding in app._bindings]
+        assert "ctrl+p" not in bound_keys

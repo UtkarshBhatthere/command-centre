@@ -31,6 +31,7 @@ CACHE_ROOT = Path.home() / ".cache" / "command-centre"
 
 class DashboardApp(App):
     BINDINGS = BINDINGS
+    ENABLE_COMMAND_PALETTE = False
     CSS = """
     Screen { layout: vertical; }
     TabbedContent { height: 1fr; }
