@@ -4,6 +4,41 @@ from textual.containers import VerticalScroll
 from textual.widgets import Static
 
 
+_FAILURE_CONCLUSIONS = {
+    "FAILURE",
+    "CANCELLED",
+    "TIMED_OUT",
+    "STARTUP_FAILURE",
+    "ERROR",
+    "ACTION_REQUIRED",
+}
+
+
+def summarize_checks(checks: list[dict]) -> list[str]:
+    """Render PR checks as display lines, hiding passing checks.
+
+    - Any running (IN_PROGRESS/QUEUED) → "checks: N running…".
+    - Concluded failures → "checks failed:" then "  ✗ <name>" per failure.
+    - Running line and failures list both show when both are present.
+    - No running and no failures → "checks: all passed ✓".
+    """
+    running = [c for c in checks if c.get("status") in {"IN_PROGRESS", "QUEUED"}]
+    failures = [
+        c
+        for c in checks
+        if c.get("status") == "COMPLETED" and c.get("conclusion") in _FAILURE_CONCLUSIONS
+    ]
+    lines: list[str] = []
+    if running:
+        lines.append(f"checks: {len(running)} running…")
+    if failures:
+        lines.append("checks failed:")
+        lines.extend(f"  ✗ {c.get('name', '')}" for c in failures)
+    if not running and not failures:
+        lines.append("checks: all passed ✓")
+    return lines
+
+
 class DetailPane(VerticalScroll):
     DEFAULT_CSS = """
     DetailPane { width: 60; height: 1fr; border-left: solid $accent; padding: 1; }
@@ -47,7 +82,6 @@ class DetailPane(VerticalScroll):
         if kind == "pr":
             for r in detail.get("reviews", []):
                 extras.append(f"review: {r['author']} → {r['state']}")
-            for c in detail.get("checks", []):
-                extras.append(f"check: {c['name']} → {c['conclusion']}")
+            extras.extend(summarize_checks(detail.get("checks", [])))
         text = "\n".join([header, "", body, ""] + extras)
         self._body.update(text)
