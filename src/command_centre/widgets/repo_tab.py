@@ -40,3 +40,14 @@ class RepoTab(Vertical):
     def repo_labels(self) -> list[str]:
         tree = self.query_one(Tree)
         return [str(n.label) for n in tree.root.children]
+
+    def selected_item(self) -> dict | None:
+        tree = self.query_one(Tree)
+        node = tree.cursor_node
+        if node is None or node.data is None:
+            return None
+        return node.data
+
+    def selected_url(self) -> str | None:
+        item = self.selected_item()
+        return item.get("url") if item else None

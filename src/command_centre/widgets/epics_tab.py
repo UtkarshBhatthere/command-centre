@@ -27,3 +27,14 @@ class EpicsTab(Vertical):
     def epic_labels(self) -> list[str]:
         tree = self.query_one(Tree)
         return [str(n.label) for n in tree.root.children]
+
+    def selected_epic(self) -> dict | None:
+        tree = self.query_one(Tree)
+        node = tree.cursor_node
+        if node is None or node.data is None:
+            return None
+        return node.data
+
+    def selected_url(self) -> str | None:
+        e = self.selected_epic()
+        return e["url"] if e else None

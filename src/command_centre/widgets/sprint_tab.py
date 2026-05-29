@@ -51,3 +51,22 @@ class SprintTab(Vertical):
         return [
             tuple(table.get_row_at(i)) for i in range(table.row_count)
         ]
+
+    def selected_key(self) -> str | None:
+        table = self.query_one(DataTable)
+        if table.row_count == 0:
+            return None
+        coord = table.cursor_coordinate
+        try:
+            return table.get_row_at(coord.row)[0]
+        except Exception:
+            return None
+
+    def selected_url(self) -> str | None:
+        key = self.selected_key()
+        if not key:
+            return None
+        for t in self.payload.get("tickets", []):
+            if t["key"] == key:
+                return t["url"]
+        return None

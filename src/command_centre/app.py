@@ -182,9 +182,70 @@ class DashboardApp(App):
 
     # ── selection / detail ────────────────────────────────────
 
-    def _selected_url(self) -> str | None:
-        # Hooked up in Task 18 (selection → detail wiring).
+    def _active_tab_widget(self):
+        tabs = self.query_one(TabbedContent)
+        active = tabs.active
+        pane = tabs.get_pane(active)
+        for cls in (SprintTab, EpicsTab, RepoTab):
+            try:
+                return pane.query_one(cls)
+            except Exception:
+                continue
         return None
+
+    def _selected_url(self) -> str | None:
+        widget = self._active_tab_widget()
+        return getattr(widget, "selected_url", lambda: None)()
+
+    async def on_data_table_row_selected(self, event) -> None:
+        await self._open_detail_for_current()
+
+    async def on_tree_node_selected(self, event) -> None:
+        await self._open_detail_for_current()
+
+    async def _open_detail_for_current(self) -> None:
+        tabs = self.query_one(TabbedContent)
+        active = tabs.active
+        widget = self._active_tab_widget()
+        if widget is None:
+            return
+        if active == "sprint":
+            key = widget.selected_key()
+            if not key:
+                return
+            self.detail.show_loading(key)
+            try:
+                d = await fetch_ticket_detail(key)
+                self.detail.show_jira(d)
+            except Exception as e:
+                self.detail.show_error(str(e))
+        elif active == "epics":
+            epic = widget.selected_epic()
+            if not epic:
+                return
+            self.detail.show_loading(epic["key"])
+            try:
+                d = await fetch_ticket_detail(epic["key"])
+                self.detail.show_jira(d)
+            except Exception as e:
+                self.detail.show_error(str(e))
+        elif active == "repository":
+            item = widget.selected_item()
+            if not item or "kind" not in item:
+                return
+            kind = item["kind"]
+            repo = item["repo"]
+            number = item["number"]
+            self.detail.show_loading(f"{kind} #{number}")
+            try:
+                d = (
+                    await fetch_pr_detail(repo, number)
+                    if kind == "pr"
+                    else await fetch_issue_detail(repo, number)
+                )
+                self.detail.show_github(kind, repo, number, d)
+            except Exception as e:
+                self.detail.show_error(str(e))
 
 
 def _viewer_login() -> str:
