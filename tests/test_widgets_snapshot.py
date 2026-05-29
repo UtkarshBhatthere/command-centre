@@ -52,3 +52,43 @@ async def test_sprint_tab_renders_rows():
         assert keys == ["CEPH-1234", "CEPH-1240"]
         # Sprint name visible in header label.
         assert "CEPH Sprint 47" in tab.header_text()
+
+
+from command_centre.widgets.epics_tab import EpicsTab
+
+
+EPICS = {
+    "epics": [
+        {
+            "key": "CEPH-1100",
+            "summary": "26.10 CSI scaling",
+            "status": "In Progress",
+            "children_total": 18,
+            "children_done": 12,
+            "url": "https://example/CEPH-1100",
+        },
+        {
+            "key": "CEPH-1101",
+            "summary": "Perf test harness",
+            "status": "To Do",
+            "children_total": 9,
+            "children_done": 3,
+            "url": "https://example/CEPH-1101",
+        },
+    ]
+}
+
+
+class _EpicsApp(App):
+    def compose(self) -> ComposeResult:
+        yield EpicsTab(EPICS)
+
+
+@pytest.mark.asyncio
+async def test_epics_tab_lists_epics():
+    app = _EpicsApp()
+    async with app.run_test():
+        tab = app.query_one(EpicsTab)
+        labels = tab.epic_labels()
+        assert any("CEPH-1100" in l and "12/18" in l for l in labels)
+        assert any("CEPH-1101" in l and "3/9" in l for l in labels)
