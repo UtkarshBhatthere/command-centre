@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from textual.containers import Vertical
-from textual.widgets import Tree
+from textual.widgets import Label, Tree
 
 
 class RepoTab(Vertical):
@@ -14,9 +14,10 @@ class RepoTab(Vertical):
         self.payload = payload or {"repos": []}
 
     def compose(self):
+        repos = self.payload.get("repos", [])
         tree: Tree = Tree("Repositories", id="repo-tree")
         tree.root.expand()
-        for repo in self.payload.get("repos", []):
+        for repo in repos:
             if repo.get("error"):
                 label = f"{repo['name']}  [ERROR: {repo['error']}]"
                 tree.root.add(label, data=repo, expand=False)
@@ -36,6 +37,17 @@ class RepoTab(Vertical):
                     data={"kind": "issue", "repo": repo["name"], **issue},
                 )
         yield tree
+        if not repos:
+            yield Label(
+                "No repositories tracked — add one with :add owner/repo.",
+                id="repo-empty",
+            )
+
+    def empty_message(self) -> str | None:
+        """Return the empty-state message when there are no repos, else None."""
+        if not self.payload.get("repos"):
+            return "No repositories tracked — add one with :add owner/repo."
+        return None
 
     def repo_labels(self) -> list[str]:
         tree = self.query_one(Tree)

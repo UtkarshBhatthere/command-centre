@@ -33,6 +33,11 @@ class SprintTab(Vertical):
                 key=t["key"],
             )
         yield table
+        if not self.payload.get("tickets"):
+            yield Label(
+                "No sprint tickets — press r to refresh.",
+                id="sprint-empty",
+            )
 
     def header_text(self) -> str:
         name = self.payload.get("sprint_name")
@@ -45,6 +50,12 @@ class SprintTab(Vertical):
             self.payload.get("tickets", []),
             key=lambda t: (_STATUS_ORDER.get(t["status"], 99), t.get("priority", "")),
         )
+
+    def empty_message(self) -> str | None:
+        """Return the empty-state message when there are no tickets, else None."""
+        if not self.payload.get("tickets"):
+            return "No sprint tickets — press r to refresh."
+        return None
 
     def rows(self) -> list[tuple]:
         table = self.query_one(DataTable)

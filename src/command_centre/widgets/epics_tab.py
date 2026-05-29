@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from textual.containers import Vertical
-from textual.widgets import Tree
+from textual.widgets import Label, Tree
 
 
 class EpicsTab(Vertical):
@@ -14,15 +14,27 @@ class EpicsTab(Vertical):
         self.payload = payload or {"epics": []}
 
     def compose(self):
-        tree: Tree = Tree(f"Epics ({len(self.payload.get('epics', []))})", id="epics-tree")
+        epics = self.payload.get("epics", [])
+        tree: Tree = Tree(f"Epics ({len(epics)})", id="epics-tree")
         tree.root.expand()
-        for e in self.payload.get("epics", []):
+        for e in epics:
             label = (
                 f"{e['key']}  {e['summary']}  [{e['status']}]  "
                 f"{e['children_done']}/{e['children_total']}"
             )
             tree.root.add(label, data=e, expand=False)
         yield tree
+        if not epics:
+            yield Label(
+                "No epics assigned — press r to refresh.",
+                id="epics-empty",
+            )
+
+    def empty_message(self) -> str | None:
+        """Return the empty-state message when there are no epics, else None."""
+        if not self.payload.get("epics"):
+            return "No epics assigned — press r to refresh."
+        return None
 
     def epic_labels(self) -> list[str]:
         tree = self.query_one(Tree)

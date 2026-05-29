@@ -148,3 +148,92 @@ async def test_repo_tab_groups_by_repo():
         assert any("canonical/microceph" in l and "(1 PRs, 1 issues)" in l for l in labels)
         # Repo with error shows error label.
         assert any("charm-microceph" in l and "ERROR" in l for l in labels)
+
+
+# ---------------------------------------------------------------------------
+# Empty-state tests
+# ---------------------------------------------------------------------------
+
+
+class _SprintEmptyApp(App):
+    def compose(self) -> ComposeResult:
+        yield SprintTab({"sprint_name": "Pulse X", "tickets": []})
+
+
+class _SprintNoneApp(App):
+    def compose(self) -> ComposeResult:
+        yield SprintTab(None)
+
+
+@pytest.mark.asyncio
+async def test_sprint_tab_empty_message():
+    app = _SprintEmptyApp()
+    async with app.run_test():
+        tab = app.query_one(SprintTab)
+        msg = tab.empty_message()
+        assert msg is not None
+        assert "refresh" in msg.lower()
+
+
+@pytest.mark.asyncio
+async def test_sprint_tab_empty_message_none_payload():
+    app = _SprintNoneApp()
+    async with app.run_test():
+        tab = app.query_one(SprintTab)
+        msg = tab.empty_message()
+        assert msg is not None
+        assert "refresh" in msg.lower()
+
+
+@pytest.mark.asyncio
+async def test_sprint_tab_non_empty_has_no_empty_message():
+    app = _SprintApp()
+    async with app.run_test():
+        tab = app.query_one(SprintTab)
+        assert tab.empty_message() is None
+
+
+class _EpicsEmptyApp(App):
+    def compose(self) -> ComposeResult:
+        yield EpicsTab({"epics": []})
+
+
+@pytest.mark.asyncio
+async def test_epics_tab_empty_message():
+    app = _EpicsEmptyApp()
+    async with app.run_test():
+        tab = app.query_one(EpicsTab)
+        msg = tab.empty_message()
+        assert msg is not None
+        assert "refresh" in msg.lower()
+
+
+@pytest.mark.asyncio
+async def test_epics_tab_non_empty_has_no_empty_message():
+    app = _EpicsApp()
+    async with app.run_test():
+        tab = app.query_one(EpicsTab)
+        assert tab.empty_message() is None
+
+
+class _RepoEmptyApp(App):
+    def compose(self) -> ComposeResult:
+        yield RepoTab({"repos": []})
+
+
+@pytest.mark.asyncio
+async def test_repo_tab_empty_message():
+    app = _RepoEmptyApp()
+    async with app.run_test():
+        tab = app.query_one(RepoTab)
+        msg = tab.empty_message()
+        assert msg is not None
+        assert ":add" in msg
+
+
+@pytest.mark.asyncio
+async def test_repo_tab_non_empty_has_no_empty_message():
+    app = _RepoApp()
+    async with app.run_test():
+        tab = app.query_one(RepoTab)
+        assert tab.empty_message() is None
