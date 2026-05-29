@@ -33,6 +33,22 @@ async def test_resolve_field_ids(fixture_json):
 
 @pytest.mark.asyncio
 @respx.mock
+async def test_resolve_field_ids_story_point_estimate():
+    fields = [
+        {"id": "customfield_10026", "name": "Story point estimate"},
+        {"id": "customfield_10014", "name": "Epic Link"},
+    ]
+    respx.get(f"{BASE}/rest/api/3/field").mock(
+        return_value=httpx.Response(200, json=fields)
+    )
+    async with httpx.AsyncClient() as client:
+        mapping = await resolve_field_ids(client, BASE)
+    assert mapping["story_points"] == "customfield_10026"
+    assert mapping["epic_link"] == "customfield_10014"
+
+
+@pytest.mark.asyncio
+@respx.mock
 async def test_fetch_active_sprint_tickets(fixture_json, tmp_path):
     respx.get(f"{BASE}/rest/api/3/field").mock(
         return_value=httpx.Response(200, json=fixture_json("jira_fields.json"))

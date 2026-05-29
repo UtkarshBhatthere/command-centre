@@ -50,7 +50,7 @@ async def resolve_field_ids(
     for f in data:
         name = f.get("name", "").lower()
         fid = f["id"]
-        if name == "story points" and "story_points" not in mapping:
+        if name.startswith("story point") and "story_points" not in mapping:
             mapping["story_points"] = fid
         elif name == "epic link" and "epic_link" not in mapping:
             mapping["epic_link"] = fid
