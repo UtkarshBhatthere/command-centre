@@ -171,6 +171,11 @@ class RepoTab(Vertical):
     def compose(self):
         repos = self.payload.get("repos", [])
         tree: Tree = Tree("Repositories", id="repo-tree")
+        # Disable Textual's auto-expand-on-select so our on_tree_node_selected
+        # handler's node.toggle() is the sole toggle authority. With the default
+        # auto_expand=True, Enter on a non-leaf repo node both auto-expands AND
+        # fires NodeSelected → our toggle → double-toggle → stays collapsed.
+        tree.auto_expand = False
         tree.root.expand()
         for repo in repos:
             if repo.get("error"):

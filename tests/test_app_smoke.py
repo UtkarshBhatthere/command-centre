@@ -279,6 +279,81 @@ async def test_enter_on_repo_node_toggles_expand(config_path: Path, tmp_path: Pa
 
 
 @pytest.mark.asyncio
+async def test_enter_on_repo_expands_via_keypress(config_path: Path, tmp_path: Path):
+    """Real bug repro: a full Enter keypress on a collapsed repo node must expand it.
+
+    Unlike test_enter_on_repo_node_toggles_expand (which calls the handler
+    directly and so bypasses Textual's auto_expand-on-select), this drives the
+    actual key path. With auto_expand=True the node auto-expands AND our handler
+    toggles → double-toggle → stays collapsed. With auto_expand=False on the
+    repo tree, our handler's toggle is the sole authority, so Enter expands a
+    collapsed repo and collapses an expanded one.
+    """
+    cache_root = tmp_path / "cache"
+    cache = Cache(cache_root)
+    cache.save(
+        repo_cache_key("canonical/microceph"),
+        {
+            "name": "canonical/microceph",
+            "prs": [
+                {
+                    "number": 42,
+                    "title": "fix: something",
+                    "url": "https://github.com/canonical/microceph/pull/42",
+                    "role": "author",
+                    "primary_state": "ready",
+                    "review_decision": "APPROVED",
+                    "checks_state": "passing",
+                    "new_activity": False,
+                    "comment_count": 0,
+                    "review_requested_of_me": False,
+                    "is_draft": False,
+                    "mergeable": "MERGEABLE",
+                }
+            ],
+            "issues": [],
+            "error": None,
+        },
+    )
+    app = DashboardApp(config_path=config_path, cache_root=cache_root)
+    async with app.run_test(size=(120, 35)) as pilot:
+        from command_centre.widgets.repo_tab import RepoTab
+        from textual.widgets import Tree, TabbedContent
+
+        # Switch to the repository tab.
+        await pilot.press("3")
+        await pilot.pause()
+        assert app.query_one(TabbedContent).active == "repository"
+
+        tree = app.query_one(RepoTab).query_one(Tree)
+        repo_node = tree.root.children[0]
+        assert not repo_node.is_expanded, "repo node should start collapsed"
+        assert app.detail.display is False
+
+        # Target the repo node with the tree cursor. Root is line 0, the single
+        # repo node is line 1. Set explicitly for headless determinism.
+        tree.focus()
+        tree.cursor_line = 1
+        await pilot.pause()
+        assert tree.cursor_node is repo_node, "cursor must be on the repo node"
+
+        # Full Enter keypress: exercises Textual's select_cursor + auto_expand
+        # plus our on_tree_node_selected handler — the real double-fire path.
+        await pilot.press("enter")
+        await pilot.pause()
+        assert repo_node.is_expanded is True, (
+            "Enter on a collapsed repo must expand it (double-toggle bug if False)"
+        )
+        assert app.detail.display is False, "detail must NOT open for repo node"
+
+        # Enter again toggles back: expanded → collapsed (single-toggle both ways).
+        await pilot.press("enter")
+        await pilot.pause()
+        assert repo_node.is_expanded is False, "second Enter must collapse the repo"
+        assert app.detail.display is False
+
+
+@pytest.mark.asyncio
 async def test_enter_on_pr_leaf_opens_detail(config_path: Path, tmp_path: Path, monkeypatch):
     """Enter on a PR leaf (data has 'kind':'pr') opens the detail panel."""
     cache_root = tmp_path / "cache"
