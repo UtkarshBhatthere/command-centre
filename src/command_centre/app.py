@@ -341,6 +341,13 @@ class DashboardApp(App):
         await self._open_detail_for_current()
 
     async def on_tree_node_selected(self, event) -> None:
+        node = getattr(event, "node", None)
+        active = self.query_one(TabbedContent).active
+        if active == "repository" and node is not None:
+            data = node.data or {}
+            if "kind" not in data:  # repo group node, not a PR/issue leaf
+                node.toggle()       # expand/collapse on Enter
+                return
         await self._open_detail_for_current()
 
     async def action_close_detail(self) -> None:

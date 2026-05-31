@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import types
 from pathlib import Path
 
 import pytest
 
 from command_centre.app import DashboardApp
 from command_centre.cache import Cache
+from command_centre.sources.github import repo_cache_key
 
 
 VALID_YAML = """\
@@ -220,6 +222,129 @@ async def test_detail_focused_on_open(config_path: Path, tmp_path: Path, monkeyp
         assert app.focused is app.detail
         # Sanity: focus left the DataTable so its arrow keys no longer win.
         assert app.focused is not table
+
+
+@pytest.mark.asyncio
+async def test_enter_on_repo_node_toggles_expand(config_path: Path, tmp_path: Path):
+    """Enter on a repo group node (no 'kind') toggles expand/collapse."""
+    cache_root = tmp_path / "cache"
+    cache = Cache(cache_root)
+    cache.save(
+        repo_cache_key("canonical/microceph"),
+        {
+            "name": "canonical/microceph",
+            "prs": [
+                {
+                    "number": 42,
+                    "title": "fix: something",
+                    "url": "https://github.com/canonical/microceph/pull/42",
+                    "role": "author",
+                    "primary_state": "ready",
+                    "review_decision": "APPROVED",
+                    "checks_state": "passing",
+                    "new_activity": False,
+                    "comment_count": 0,
+                    "review_requested_of_me": False,
+                    "is_draft": False,
+                    "mergeable": "MERGEABLE",
+                }
+            ],
+            "issues": [],
+            "error": None,
+        },
+    )
+    app = DashboardApp(config_path=config_path, cache_root=cache_root)
+    async with app.run_test() as pilot:
+        from textual.widgets import Tree, TabbedContent
+
+        # Switch to the repository tab.
+        await pilot.press("3")
+        assert app.query_one(TabbedContent).active == "repository"
+
+        repo_tab = app._active_tab_widget()
+        tree = repo_tab.query_one(Tree)
+        # The repo node is the first child of root; repos collapse-by-default.
+        repo_node = tree.root.children[0]
+        assert not repo_node.is_expanded, "repo node should start collapsed"
+
+        # Fire on_tree_node_selected with a synthetic event carrying the repo node.
+        await app.on_tree_node_selected(types.SimpleNamespace(node=repo_node))
+
+        assert repo_node.is_expanded, "Enter on repo node should expand it"
+        assert app.detail.display is False, "detail must NOT open for repo node"
+
+        # A second Enter collapses it again.
+        await app.on_tree_node_selected(types.SimpleNamespace(node=repo_node))
+        assert not repo_node.is_expanded, "second Enter on repo node should collapse it"
+
+
+@pytest.mark.asyncio
+async def test_enter_on_pr_leaf_opens_detail(config_path: Path, tmp_path: Path, monkeypatch):
+    """Enter on a PR leaf (data has 'kind':'pr') opens the detail panel."""
+    cache_root = tmp_path / "cache"
+    cache = Cache(cache_root)
+    cache.save(
+        repo_cache_key("canonical/microceph"),
+        {
+            "name": "canonical/microceph",
+            "prs": [
+                {
+                    "number": 42,
+                    "title": "fix: something",
+                    "url": "https://github.com/canonical/microceph/pull/42",
+                    "role": "author",
+                    "primary_state": "ready",
+                    "review_decision": "APPROVED",
+                    "checks_state": "passing",
+                    "new_activity": False,
+                    "comment_count": 0,
+                    "review_requested_of_me": False,
+                    "is_draft": False,
+                    "mergeable": "MERGEABLE",
+                }
+            ],
+            "issues": [],
+            "error": None,
+        },
+    )
+
+    async def fake_fetch_pr(repo, number):
+        return {
+            "number": number,
+            "title": "fix: something",
+            "state": "OPEN",
+            "url": f"https://github.com/{repo}/pull/{number}",
+            "body": "",
+            "author": "bot",
+            "created_at": "2024-01-01T00:00:00Z",
+            "comments": [],
+        }
+
+    monkeypatch.setattr("command_centre.app.fetch_pr_detail", fake_fetch_pr)
+
+    app = DashboardApp(config_path=config_path, cache_root=cache_root)
+    async with app.run_test() as pilot:
+        from textual.widgets import Tree, TabbedContent
+
+        # Switch to the repository tab.
+        await pilot.press("3")
+        assert app.query_one(TabbedContent).active == "repository"
+
+        repo_tab = app._active_tab_widget()
+        tree = repo_tab.query_one(Tree)
+        repo_node = tree.root.children[0]
+
+        # Expand the repo node first so the PR leaf exists in the cursor path.
+        await app.on_tree_node_selected(types.SimpleNamespace(node=repo_node))
+        assert repo_node.is_expanded
+
+        # Get the PR leaf (first child of the repo node).
+        pr_leaf = repo_node.children[0]
+        assert pr_leaf.data is not None and pr_leaf.data.get("kind") == "pr"
+
+        assert app.detail.display is False
+        await app.on_tree_node_selected(types.SimpleNamespace(node=pr_leaf))
+        assert app.detail.display is True
 
 
 def test_command_palette_disabled():
