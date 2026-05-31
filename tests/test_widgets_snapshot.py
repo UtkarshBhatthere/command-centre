@@ -94,6 +94,8 @@ async def test_epics_tab_lists_epics():
         assert any("CEPH-1101" in l and "3/9" in l for l in labels)
 
 
+from textual.widgets import Tree
+
 from command_centre.widgets.repo_tab import RepoTab
 
 
@@ -111,6 +113,12 @@ REPOS = {
                     "author": "utkarshbhatt",
                     "role": "author",
                     "review_decision": "REVIEW_REQUIRED",
+                    "primary_state": "open",
+                    "checks_state": "none",
+                    "new_activity": False,
+                    "comment_count": 0,
+                    "review_requested_of_me": False,
+                    "mergeable": "MERGEABLE",
                     "url": "https://github.com/canonical/microceph/pull/421",
                 },
             ],
@@ -145,7 +153,12 @@ async def test_repo_tab_groups_by_repo():
     async with app.run_test():
         tab = app.query_one(RepoTab)
         labels = tab.repo_labels()
-        assert any("canonical/microceph" in l and "(1 PRs, 1 issues)" in l for l in labels)
+        # New rollup format: "·N PR ·N iss" totals replace the old
+        # "(N PRs, N issues)" string. This repo's single PR is "open"
+        # (no badge), so only the totals show.
+        assert any(
+            "canonical/microceph" in l and "·1 PR ·1 iss" in l for l in labels
+        )
         # Repo with error shows error label.
         assert any("charm-microceph" in l and "ERROR" in l for l in labels)
 
@@ -360,14 +373,123 @@ def test_pr_label_draft():
 
 
 @pytest.mark.asyncio
-async def test_repo_tab_pr_leaf_shows_marker():
-    # REPOS fixture PR has review_decision="REVIEW_REQUIRED" → maps to "·"
+async def test_repo_tab_pr_leaf_shows_glyph():
+    # REPOS fixture PR has primary_state="open" → leading glyph "○".
+    # (Old format used a "·" review-decision marker; replaced by the
+    #  signal glyph per the repo-signals design.)
     app = _RepoApp()
     async with app.run_test():
         tab = app.query_one(RepoTab)
         labels = tab.pr_leaf_labels()
         assert labels, "Expected at least one PR leaf label"
-        assert any("·" in l for l in labels), f"Expected '·' marker in PR labels: {labels}"
+        assert any(l.startswith("○") and "#421" in l for l in labels), (
+            f"Expected '○' glyph leading PR label: {labels}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Review-signal rollup + per-PR glyph/tag rendering
+# ---------------------------------------------------------------------------
+
+SIGNAL_REPOS = {
+    "repos": [
+        {
+            "name": "canonical/microceph",
+            "error": None,
+            "prs": [
+                {
+                    "number": 421,
+                    "title": "fix mirroring",
+                    "role": "author",
+                    "primary_state": "ready",
+                    "checks_state": "passing",
+                    "new_activity": True,
+                    "comment_count": 2,
+                    "review_decision": "APPROVED",
+                    "review_requested_of_me": False,
+                    "is_draft": False,
+                    "mergeable": "MERGEABLE",
+                    "url": "https://github.com/canonical/microceph/pull/421",
+                },
+                {
+                    "number": 438,
+                    "title": "csi snapshot edge case",
+                    "role": "reviewer",
+                    "primary_state": "action",
+                    "checks_state": "passing",
+                    "new_activity": False,
+                    "comment_count": 0,
+                    "review_decision": "CHANGES_REQUESTED",
+                    "review_requested_of_me": False,
+                    "is_draft": False,
+                    "mergeable": "MERGEABLE",
+                    "url": "https://github.com/canonical/microceph/pull/438",
+                },
+                {
+                    "number": 455,
+                    "title": "wip refactor",
+                    "role": "author",
+                    "primary_state": "draft",
+                    "checks_state": "none",
+                    "new_activity": False,
+                    "comment_count": 0,
+                    "review_decision": None,
+                    "review_requested_of_me": False,
+                    "is_draft": True,
+                    "mergeable": "MERGEABLE",
+                    "url": "https://github.com/canonical/microceph/pull/455",
+                },
+            ],
+            "issues": [
+                {
+                    "number": 88,
+                    "title": "osd flap",
+                    "role": "assignee",
+                    "url": "https://github.com/canonical/microceph/issues/88",
+                },
+            ],
+        },
+    ]
+}
+
+
+class _SignalRepoApp(App):
+    def compose(self) -> ComposeResult:
+        yield RepoTab(SIGNAL_REPOS)
+
+
+@pytest.mark.asyncio
+async def test_repo_rollup_badges_in_collapsed_label():
+    app = _SignalRepoApp()
+    async with app.run_test():
+        tab = app.query_one(RepoTab)
+        labels = tab.repo_labels()
+        repo_line = next(l for l in labels if "canonical/microceph" in l)
+        # ready=1, new=1, action=1 → all three badges; draft contributes none.
+        assert "●1 ready" in repo_line
+        assert "⬆1 new" in repo_line
+        assert "⚠1 action" in repo_line
+        assert "·3 PR ·1 iss" in repo_line
+
+
+@pytest.mark.asyncio
+async def test_repo_expanded_pr_rows_show_glyph_and_tags():
+    app = _SignalRepoApp()
+    async with app.run_test():
+        tab = app.query_one(RepoTab)
+        tree = tab.query_one(Tree)
+        tree.root.children[0].expand()
+        labels = tab.pr_leaf_labels()
+        ready = next(l for l in labels if "#421" in l)
+        assert ready.startswith("●")
+        assert "[ci✓]" in ready
+        assert "[⬆2]" in ready
+        action = next(l for l in labels if "#438" in l)
+        assert action.startswith("⚠")
+        assert "[changes]" in action
+        draft = next(l for l in labels if "#455" in l)
+        assert draft.startswith("○")
+        assert "[draft]" in draft
 
 
 class _RepoEmptyApp(App):
