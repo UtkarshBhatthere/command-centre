@@ -4,6 +4,8 @@ import asyncio
 import json
 from typing import Any
 
+from command_centre.checks import checks_state, normalize_check
+
 
 _REPO_KEY_SEP = "__"
 
@@ -11,6 +13,38 @@ _REPO_KEY_SEP = "__"
 def repo_cache_key(repo: str) -> str:
     owner, name = repo.split("/", 1)
     return f"repos/{owner}{_REPO_KEY_SEP}{name}"
+
+
+def derive_primary_state(pr: dict) -> str:
+    """Roll a PR dict's signal fields into a single primary state (priority order).
+
+    Reads is_draft, checks_state, review_decision, review_requested_of_me.
+    Returns one of: draft, failing, action, running, ready, open.
+    """
+    if pr.get("is_draft"):
+        return "draft"
+    if pr.get("checks_state") == "failing":
+        return "failing"
+    if pr.get("review_decision") == "CHANGES_REQUESTED" or pr.get("review_requested_of_me"):
+        return "action"
+    if pr.get("checks_state") == "running":
+        return "running"
+    if pr.get("checks_state") == "passing":
+        return "ready"
+    return "open"
+
+
+def mark_new_activity(prev_prs: list[dict], fresh_prs: list[dict]) -> None:
+    """Set new_activity on each fresh PR by diffing comment_count vs prev cache.
+
+    Mutates fresh_prs in place. A PR's new_activity flips True only when it was
+    seen in the previous refresh AND its comment_count grew. First-ever sightings
+    (number absent from prev) stay False. PRs dropped from fresh are simply ignored.
+    """
+    prev_counts = {p["number"]: p.get("comment_count", 0) for p in prev_prs}
+    for pr in fresh_prs:
+        prev_c = prev_counts.get(pr["number"])
+        pr["new_activity"] = prev_c is not None and pr["comment_count"] > prev_c
 
 
 class GithubSource:
@@ -32,7 +66,9 @@ class GithubSource:
         pr_task = asyncio.create_task(self._gh_json(
             "pr", "list", "--repo", repo,
             "--search", "involves:@me state:open",
-            "--json", "number,title,isDraft,author,reviewDecision,reviewRequests,url",
+            "--json",
+            "number,title,isDraft,author,reviewDecision,reviewRequests,"
+            "statusCheckRollup,comments,mergeable,updatedAt,url",
         ))
         issue_task = asyncio.create_task(self._gh_json(
             "issue", "list", "--repo", repo,
@@ -46,7 +82,9 @@ class GithubSource:
             self.cache.save(repo_cache_key(repo), payload)
             return payload
 
+        prev = self.cache.load(repo_cache_key(repo))
         prs = [pr for p in pr_raw if (pr := self._to_pr(p)) is not None]
+        mark_new_activity((prev or {}).get("prs", []), prs)
         issues = [issue for i in issue_raw if (issue := self._to_issue(i)) is not None]
         payload = {"name": repo, "prs": prs, "issues": issues, "error": None}
         self.cache.save(repo_cache_key(repo), payload)
@@ -73,7 +111,7 @@ class GithubSource:
         if not is_author and not is_review_requested:
             return None
         role = "author" if is_author else "reviewer"
-        return {
+        pr = {
             "number": p["number"],
             "title": p["title"],
             "state": "OPEN",
@@ -82,7 +120,16 @@ class GithubSource:
             "role": role,
             "review_decision": p.get("reviewDecision"),
             "url": p["url"],
+            "checks_state": checks_state(
+                [normalize_check(c) for c in p.get("statusCheckRollup", [])]
+            ),
+            "comment_count": len(p.get("comments") or []),
+            "mergeable": p.get("mergeable", "UNKNOWN"),
+            "review_requested_of_me": is_review_requested,
+            "new_activity": False,
         }
+        pr["primary_state"] = derive_primary_state(pr)
+        return pr
 
     def _to_issue(self, i: dict) -> dict | None:
         author = (i.get("author") or {}).get("login", "")

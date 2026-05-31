@@ -6,6 +6,13 @@
     "author": {"login": "utkarshbhatt"},
     "reviewDecision": "REVIEW_REQUIRED",
     "reviewRequests": [],
+    "statusCheckRollup": [
+      {"__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS"},
+      {"__typename": "CheckRun", "name": "unit", "status": "COMPLETED", "conclusion": "SUCCESS"}
+    ],
+    "comments": [{"id": "c1"}, {"id": "c2"}],
+    "mergeable": "MERGEABLE",
+    "updatedAt": "2026-05-29T10:00:00Z",
     "url": "https://github.com/canonical/microceph/pull/421"
   },
   {
@@ -15,6 +22,12 @@
     "author": {"login": "someone-else"},
     "reviewDecision": null,
     "reviewRequests": [{"login": "utkarshbhatt"}],
+    "statusCheckRollup": [
+      {"__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "FAILURE"}
+    ],
+    "comments": [{"id": "c1"}],
+    "mergeable": "CONFLICTING",
+    "updatedAt": "2026-05-29T11:00:00Z",
     "url": "https://github.com/canonical/microceph/pull/438"
   }
 ]

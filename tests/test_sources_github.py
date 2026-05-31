@@ -7,7 +7,11 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from command_centre.cache import Cache
-from command_centre.sources.github import GithubSource
+from command_centre.sources.github import (
+    GithubSource,
+    derive_primary_state,
+    mark_new_activity,
+)
 
 
 @pytest.mark.asyncio
@@ -45,6 +49,22 @@ async def test_fetch_repo_prs_and_issues(fixture_json, tmp_path):
     # Issue #88: viewer is assignee.
     assert repo["issues"][0]["role"] == "assignee"
     assert cache.load("repos/canonical__microceph") is not None
+
+    # Computed signal fields on the cached payload.
+    pr421, pr438 = repo["prs"]
+    # #421: all-SUCCESS checks, not draft, no action needed → ready.
+    assert pr421["checks_state"] == "passing"
+    assert pr421["primary_state"] == "ready"
+    assert pr421["comment_count"] == 2
+    assert pr421["mergeable"] == "MERGEABLE"
+    assert pr421["review_requested_of_me"] is False
+    assert pr421["new_activity"] is False
+    # #438: a FAILURE check → failing (priority beats action), reviewer requested.
+    assert pr438["checks_state"] == "failing"
+    assert pr438["primary_state"] == "failing"
+    assert pr438["comment_count"] == 1
+    assert pr438["mergeable"] == "CONFLICTING"
+    assert pr438["review_requested_of_me"] is True
 
 
 @pytest.mark.asyncio
@@ -188,3 +208,248 @@ async def test_fetch_marks_repo_error_on_nonzero_exit(tmp_path):
     repo = payload["repos"][0]
     assert repo["error"] is not None
     assert "not authenticated" in repo["error"]
+
+
+def _exec_with_prs(prs, issues=None):
+    """Build a fake_exec returning the given PR/issue payloads."""
+    issues = issues or []
+
+    async def fake_exec(*cmd, **_kwargs):
+        proc = AsyncMock()
+        if "pr" in cmd:
+            proc.communicate.return_value = (json.dumps(prs).encode(), b"")
+        else:
+            proc.communicate.return_value = (json.dumps(issues).encode(), b"")
+        proc.returncode = 0
+        return proc
+
+    return fake_exec
+
+
+async def _fetch_prs(prs, tmp_path, cache=None, issues=None):
+    cache = cache or Cache(tmp_path)
+    source = GithubSource(
+        repos=["org/repo"], cache=cache, viewer_login="utkarshbhatt"
+    )
+    with patch(
+        "command_centre.sources.github.asyncio.create_subprocess_exec",
+        side_effect=_exec_with_prs(prs, issues),
+    ):
+        payload = await source.fetch()
+    return payload["repos"][0]["prs"]
+
+
+@pytest.mark.asyncio
+async def test_to_pr_all_success_author_is_ready(tmp_path):
+    prs = [{
+        "number": 1,
+        "title": "passing author pr",
+        "isDraft": False,
+        "author": {"login": "utkarshbhatt"},
+        "reviewDecision": "REVIEW_REQUIRED",
+        "reviewRequests": [],
+        "statusCheckRollup": [
+            {"__typename": "CheckRun", "name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"},
+        ],
+        "comments": [{"id": "x"}],
+        "mergeable": "MERGEABLE",
+        "url": "https://github.com/org/repo/pull/1",
+    }]
+    (pr,) = await _fetch_prs(prs, tmp_path)
+    assert pr["checks_state"] == "passing"
+    assert pr["primary_state"] == "ready"
+    assert pr["comment_count"] == 1
+    assert pr["review_requested_of_me"] is False
+
+
+@pytest.mark.asyncio
+async def test_to_pr_failure_check_is_failing(tmp_path):
+    prs = [{
+        "number": 2,
+        "title": "failing author pr",
+        "isDraft": False,
+        "author": {"login": "utkarshbhatt"},
+        "reviewDecision": "REVIEW_REQUIRED",
+        "reviewRequests": [],
+        "statusCheckRollup": [
+            {"__typename": "CheckRun", "name": "ci", "status": "COMPLETED", "conclusion": "FAILURE"},
+        ],
+        "comments": [],
+        "mergeable": "UNKNOWN",
+        "url": "https://github.com/org/repo/pull/2",
+    }]
+    (pr,) = await _fetch_prs(prs, tmp_path)
+    assert pr["checks_state"] == "failing"
+    assert pr["primary_state"] == "failing"
+
+
+@pytest.mark.asyncio
+async def test_to_pr_draft_is_draft(tmp_path):
+    prs = [{
+        "number": 3,
+        "title": "draft author pr",
+        "isDraft": True,
+        "author": {"login": "utkarshbhatt"},
+        "reviewDecision": None,
+        "reviewRequests": [],
+        # Failing checks present, but draft wins by priority.
+        "statusCheckRollup": [
+            {"__typename": "CheckRun", "name": "ci", "status": "COMPLETED", "conclusion": "FAILURE"},
+        ],
+        "comments": [],
+        "mergeable": "UNKNOWN",
+        "url": "https://github.com/org/repo/pull/3",
+    }]
+    (pr,) = await _fetch_prs(prs, tmp_path)
+    assert pr["primary_state"] == "draft"
+
+
+@pytest.mark.asyncio
+async def test_to_pr_review_requested_of_me_is_action(tmp_path):
+    prs = [{
+        "number": 4,
+        "title": "needs my review",
+        "isDraft": False,
+        "author": {"login": "someone-else"},
+        "reviewDecision": "REVIEW_REQUIRED",
+        # viewer in reviewRequests as a user; a team entry has no login.
+        "reviewRequests": [{"slug": "ceph-team", "name": "Ceph Team"}, {"login": "utkarshbhatt"}],
+        "statusCheckRollup": [
+            {"__typename": "CheckRun", "name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"},
+        ],
+        "comments": [],
+        "mergeable": "MERGEABLE",
+        "url": "https://github.com/org/repo/pull/4",
+    }]
+    (pr,) = await _fetch_prs(prs, tmp_path)
+    assert pr["review_requested_of_me"] is True
+    # passing checks but review requested of me → action (priority 3 beats ready).
+    assert pr["primary_state"] == "action"
+
+
+@pytest.mark.asyncio
+async def test_new_activity_set_from_prev_cache(tmp_path):
+    """A known PR whose comment_count grew between refreshes flips new_activity True."""
+    cache = Cache(tmp_path)
+
+    def _pr(comment_count):
+        return [{
+            "number": 7,
+            "title": "growing pr",
+            "isDraft": False,
+            "author": {"login": "utkarshbhatt"},
+            "reviewDecision": None,
+            "reviewRequests": [],
+            "statusCheckRollup": [],
+            "comments": [{"id": str(i)} for i in range(comment_count)],
+            "mergeable": "MERGEABLE",
+            "url": "https://github.com/org/repo/pull/7",
+        }]
+
+    # First refresh: no prior cache → new_activity False.
+    (first,) = await _fetch_prs(_pr(2), tmp_path, cache=cache)
+    assert first["comment_count"] == 2
+    assert first["new_activity"] is False
+
+    # Second refresh: comment_count grew 2 → 4 → new_activity True.
+    (second,) = await _fetch_prs(_pr(4), tmp_path, cache=cache)
+    assert second["comment_count"] == 4
+    assert second["new_activity"] is True
+
+    # Third refresh: count unchanged at 4 → new_activity False.
+    (third,) = await _fetch_prs(_pr(4), tmp_path, cache=cache)
+    assert third["new_activity"] is False
+
+
+# --- Pure-function tests: derive_primary_state ---
+
+def test_derive_primary_state_draft():
+    assert derive_primary_state({"is_draft": True, "checks_state": "failing"}) == "draft"
+
+
+def test_derive_primary_state_failing():
+    assert derive_primary_state({"is_draft": False, "checks_state": "failing"}) == "failing"
+
+
+def test_derive_primary_state_action_changes_requested():
+    assert derive_primary_state(
+        {"is_draft": False, "checks_state": "passing", "review_decision": "CHANGES_REQUESTED"}
+    ) == "action"
+
+
+def test_derive_primary_state_action_review_requested():
+    assert derive_primary_state(
+        {"is_draft": False, "checks_state": "running", "review_requested_of_me": True}
+    ) == "action"
+
+
+def test_derive_primary_state_running():
+    assert derive_primary_state({"is_draft": False, "checks_state": "running"}) == "running"
+
+
+def test_derive_primary_state_ready():
+    assert derive_primary_state({"is_draft": False, "checks_state": "passing"}) == "ready"
+
+
+def test_derive_primary_state_open():
+    assert derive_primary_state({"is_draft": False, "checks_state": "none"}) == "open"
+
+
+def test_derive_primary_state_priority_draft_beats_failing():
+    assert derive_primary_state({"is_draft": True, "checks_state": "failing"}) == "draft"
+
+
+def test_derive_primary_state_priority_failing_beats_action():
+    assert derive_primary_state(
+        {"is_draft": False, "checks_state": "failing", "review_decision": "CHANGES_REQUESTED"}
+    ) == "failing"
+
+
+def test_derive_primary_state_priority_action_beats_running():
+    assert derive_primary_state(
+        {"is_draft": False, "checks_state": "running", "review_requested_of_me": True}
+    ) == "action"
+
+
+def test_derive_primary_state_priority_running_beats_ready():
+    # checks_state can only be one value; running takes its own branch before passing.
+    assert derive_primary_state({"is_draft": False, "checks_state": "running"}) == "running"
+    assert derive_primary_state({"is_draft": False, "checks_state": "passing"}) == "ready"
+
+
+# --- Pure-function tests: mark_new_activity ---
+
+def test_mark_new_activity_count_grew():
+    prev = [{"number": 1, "comment_count": 2}]
+    fresh = [{"number": 1, "comment_count": 4}]
+    mark_new_activity(prev, fresh)
+    assert fresh[0]["new_activity"] is True
+
+
+def test_mark_new_activity_count_unchanged():
+    prev = [{"number": 1, "comment_count": 2}]
+    fresh = [{"number": 1, "comment_count": 2}]
+    mark_new_activity(prev, fresh)
+    assert fresh[0]["new_activity"] is False
+
+
+def test_mark_new_activity_first_sighting():
+    prev = [{"number": 1, "comment_count": 2}]
+    fresh = [{"number": 2, "comment_count": 5}]
+    mark_new_activity(prev, fresh)
+    assert fresh[0]["new_activity"] is False
+
+
+def test_mark_new_activity_pr_removed_from_fresh_no_error():
+    prev = [{"number": 1, "comment_count": 2}, {"number": 9, "comment_count": 3}]
+    fresh = [{"number": 1, "comment_count": 2}]
+    mark_new_activity(prev, fresh)  # #9 gone from fresh — must not raise.
+    assert fresh[0]["new_activity"] is False
+
+
+def test_mark_new_activity_count_dropped():
+    # Defensive: a count that shrank is not "new activity".
+    prev = [{"number": 1, "comment_count": 5}]
+    fresh = [{"number": 1, "comment_count": 3}]
+    mark_new_activity(prev, fresh)
+    assert fresh[0]["new_activity"] is False
