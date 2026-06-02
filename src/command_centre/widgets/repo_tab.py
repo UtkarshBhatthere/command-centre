@@ -249,24 +249,42 @@ class RepoHeader(Static):
 
 
 class PrCard(Static):
-    """A full-width multi-line PR detail card (spec §1 anatomy)."""
+    """A full-width multi-line PR detail card (spec §1 anatomy).
+
+    Each of the 5 anatomy lines (title + 4 body) is stored as its own Rich
+    Text. render() truncates a COPY of each to the card's current content
+    width with an ellipsis, so a card never wraps — it always stays exactly
+    5 lines. This matters when the detail pane opens and narrows the cards
+    (the originals are untouched, so closing the pane restores full text).
+    """
 
     def __init__(
         self, pr: dict, repo_name: str, now: datetime, viewer_login: str
     ) -> None:
         title = _color_card_title(pr)
         body = _color_card_body(pr, now, viewer_login)
-        content = Text()
-        content.append_text(title)
-        for line in body:
-            content.append("\n")
-            content.append_text(line)
+        self._lines: list[Text] = [title, *body]
+        content = Text("\n").join(self._lines)
         super().__init__(content)
+        # Full, untruncated plain text — the app.py/tests read path (.text,
+        # pr_leaf_labels) wants the complete card, not the width-clipped view.
         self.text = content.plain
         self.data = {"kind": "pr", "repo": repo_name, **pr}
         self.add_class("pr-card")
         if pr.get("is_draft"):
             self.add_class("draft")
+
+    def render(self) -> Text:
+        """Truncate each line to the current content width (… overflow)."""
+        width = self.content_size.width
+        if width <= 0:
+            return Text("\n").join(self._lines)
+        out: list[Text] = []
+        for line in self._lines:
+            clipped = line.copy()
+            clipped.truncate(width, overflow="ellipsis")
+            out.append(clipped)
+        return Text("\n").join(out)
 
 
 class IssueRow(Static):

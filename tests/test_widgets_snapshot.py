@@ -574,6 +574,113 @@ async def test_repo_tab_non_empty_has_no_empty_message():
 
 
 # ---------------------------------------------------------------------------
+# Card lines TRUNCATE (with …), never wrap, when the card is narrow.
+# Regression: when the detail pane opens it narrows the cards; the body lines
+# used to soft-wrap into ragged 6-8 line cards. Design intent is truncation.
+# ---------------------------------------------------------------------------
+
+_LONG_REPO = {
+    "repos": [
+        {
+            "name": "canonical/microceph",
+            "error": None,
+            "prs": [
+                {
+                    "number": 748,
+                    "title": (
+                        "fix: purgeOSD retries on any transient failure, "
+                        "not just EBUSY exit code"
+                    ),
+                    "role": "author",
+                    "primary_state": "ready",
+                    "checks_state": "passing",
+                    "new_activity": False,
+                    "comment_count": 0,
+                    "review_decision": "",
+                    "review_requested_of_me": False,
+                    "is_draft": False,
+                    "mergeable": "MERGEABLE",
+                    "author": "UtkarshBhatthere",
+                    "additions": 37,
+                    "deletions": 17,
+                    "changed_files": 2,
+                    "created_at": "2026-05-30T12:00:00Z",
+                    "updated_at": "2026-05-31T12:00:00Z",
+                    "labels": [],
+                    "head_ref": "worktree-cephfs-replication-disable-flake",
+                    "last_comment": None,
+                    "reviewers": [],
+                    "url": "https://github.com/canonical/microceph/pull/748",
+                },
+            ],
+            "issues": [],
+        }
+    ]
+}
+
+
+class _NarrowRepoApp(App):
+    def compose(self) -> ComposeResult:
+        yield RepoTab(_LONG_REPO)
+
+
+@pytest.mark.asyncio
+async def test_card_lines_truncate_not_wrap_when_narrow():
+    """A long title/branch in a narrow terminal truncates with … on ONE line.
+
+    Renders the whole app at a deliberately small width so the card is narrow,
+    reads the true painted text, and asserts: (a) an ellipsis appears, (b) the
+    long title and branch tail do NOT appear in full (they were cut), and
+    (c) no rendered line exceeds the terminal width (i.e. it didn't wrap to a
+    new physical row by overflowing).
+    """
+    import io
+
+    from rich.console import Console
+
+    app = _NarrowRepoApp()
+    async with app.run_test(size=(60, 30)) as pilot:
+        tab = app.query_one(RepoTab)
+        tab.toggle_repo(0)
+        await pilot.pause()
+
+        w, h = app.size
+        console = Console(
+            width=w,
+            height=h,
+            file=io.StringIO(),
+            force_terminal=True,
+            color_system="truecolor",
+            record=True,
+            legacy_windows=False,
+            safe_box=False,
+        )
+        console.print(
+            app.screen._compositor.render_update(
+                full=True, screen_stack=app.app._background_screens, simplify=False
+            )
+        )
+        text = console.export_text()
+        lines = text.splitlines()
+
+        # An ellipsis must appear (something was truncated at 60 cols).
+        assert "…" in text, f"expected an ellipsis in narrow render:\n{text}"
+
+        # The FULL long title must NOT survive intact (it was truncated).
+        assert "not just EBUSY exit code" not in text, (
+            "long title rendered in full — it wrapped instead of truncating"
+        )
+        # The branch tail must NOT appear on its own wrapped line.
+        assert "replication-disable-flake" not in text, (
+            "branch tail rendered — it wrapped instead of truncating"
+        )
+
+        # No painted line exceeds the terminal width (no overflow wrap).
+        for ln in lines:
+            assert len(ln) <= w, f"line exceeds width {w}: {ln!r}"
+
+
+# ---------------------------------------------------------------------------
 # Priority sub-sort within a status group
 # ---------------------------------------------------------------------------
 
