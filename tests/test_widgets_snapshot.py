@@ -94,8 +94,6 @@ async def test_epics_tab_lists_epics():
         assert any("CEPH-1101" in l and "3/9" in l for l in labels)
 
 
-from textual.widgets import Tree
-
 from command_centre.widgets.repo_tab import RepoTab
 
 
@@ -377,14 +375,21 @@ async def test_repo_tab_pr_leaf_shows_glyph():
     # REPOS fixture PR has primary_state="open" → leading glyph "○".
     # (Old format used a "·" review-decision marker; replaced by the
     #  signal glyph per the repo-signals design.)
+    #
+    # Option B: PR cards only exist when the repo is expanded, and
+    # pr_leaf_labels() now returns the FULL multi-line card text (title +
+    # 4 body lines). The card title line still leads with the signal glyph.
     app = _RepoApp()
-    async with app.run_test():
+    async with app.run_test() as pilot:
         tab = app.query_one(RepoTab)
+        tab.toggle_repo(0)  # expand the microceph repo to mount its cards
+        await pilot.pause()
         labels = tab.pr_leaf_labels()
-        assert labels, "Expected at least one PR leaf label"
-        assert any(l.startswith("○") and "#421" in l for l in labels), (
-            f"Expected '○' glyph leading PR label: {labels}"
-        )
+        assert labels, "Expected at least one PR card"
+        # Title line is the first line of the multi-line card text.
+        assert any(
+            l.split("\n")[0].startswith("○") and "#421" in l for l in labels
+        ), f"Expected '○' glyph leading PR card title: {labels}"
 
 
 # ---------------------------------------------------------------------------
@@ -398,6 +403,8 @@ SIGNAL_REPOS = {
             "error": None,
             "prs": [
                 {
+                    # A rich, fully-populated ready PR so the card body lines
+                    # all render (author, size, CI, reviews, activity, footer).
                     "number": 421,
                     "title": "fix mirroring",
                     "role": "author",
@@ -409,6 +416,19 @@ SIGNAL_REPOS = {
                     "review_requested_of_me": False,
                     "is_draft": False,
                     "mergeable": "MERGEABLE",
+                    "author": "jamesbeedy",
+                    "additions": 46,
+                    "deletions": 11,
+                    "changed_files": 2,
+                    "created_at": "2026-05-29T12:00:00Z",
+                    "updated_at": "2026-05-31T07:00:00Z",
+                    "labels": ["area/rbd"],
+                    "head_ref": "bdx/mirror-fix",
+                    "last_comment": {
+                        "login": "alice",
+                        "created_at": "2026-05-31T07:00:00Z",
+                    },
+                    "reviewers": [{"login": "alice", "state": "APPROVED"}],
                     "url": "https://github.com/canonical/microceph/pull/421",
                 },
                 {
@@ -473,23 +493,61 @@ async def test_repo_rollup_badges_in_collapsed_label():
 
 
 @pytest.mark.asyncio
-async def test_repo_expanded_pr_rows_show_glyph_and_tags():
+async def test_repo_expanded_pr_cards_show_glyph_and_body():
+    """Option B: expanded repo renders multi-line PR cards (was one-line leaves).
+
+    pr_leaf_labels() now returns the FULL card text (title + 4 body lines).
+    We assert the title glyph plus the body content the card pulls from the
+    cards.py helpers: author, "CI ✓ passing", "reviews:", new-activity "⬆",
+    diff size ("+"/"files"), and the branch footer.
+    """
     app = _SignalRepoApp()
-    async with app.run_test():
+    async with app.run_test() as pilot:
         tab = app.query_one(RepoTab)
-        tree = tab.query_one(Tree)
-        tree.root.children[0].expand()
-        labels = tab.pr_leaf_labels()
-        ready = next(l for l in labels if "#421" in l)
-        assert ready.startswith("●")
-        assert "[ci✓]" in ready
-        assert "[⬆2]" in ready
-        action = next(l for l in labels if "#438" in l)
-        assert action.startswith("⚠")
-        assert "[changes]" in action
-        draft = next(l for l in labels if "#455" in l)
-        assert draft.startswith("○")
-        assert "[draft]" in draft
+        tab.toggle_repo(0)  # expand microceph → mount its PR cards
+        await pilot.pause()
+        cards = tab.pr_leaf_labels()
+
+        ready = next(c for c in cards if "#421" in c)
+        title = ready.split("\n")[0]
+        assert title.startswith("●")
+        # Body content sourced from cards.pr_card_lines / card helpers.
+        assert "jamesbeedy" in ready
+        assert "CI ✓ passing" in ready
+        assert "reviews:" in ready
+        assert "⬆" in ready  # new_activity → activity line leads with ⬆
+        assert "+46/−11" in ready and "2 files" in ready  # card_size
+        assert "branch: bdx/mirror-fix" in ready
+
+        action = next(c for c in cards if "#438" in c)
+        assert action.split("\n")[0].startswith("⚠")
+
+        draft = next(c for c in cards if "#455" in c)
+        assert draft.split("\n")[0].startswith("○")
+
+
+@pytest.mark.asyncio
+async def test_selected_item_returns_pr_data_dict():
+    """selected_item() on a PR card returns that PR's data dict (app.py contract).
+
+    The dict must carry kind/repo/number/url plus the PR fields, exactly what
+    app.py._open_detail_for_current and _selected_identity depend on.
+    """
+    app = _SignalRepoApp()
+    async with app.run_test() as pilot:
+        tab = app.query_one(RepoTab)
+        tab.toggle_repo(0)  # expand → cards mount; cursor restored to header
+        await pilot.pause()
+        # Move the cursor down onto the first PR card (#421).
+        tab.action_cursor_down()
+        await pilot.pause()
+        item = tab.selected_item()
+        assert item is not None
+        assert item["kind"] == "pr"
+        assert item["repo"] == "canonical/microceph"
+        assert item["number"] == 421
+        assert item["url"].endswith("/pull/421")
+        assert tab.selected_url() == item["url"]
 
 
 class _RepoEmptyApp(App):

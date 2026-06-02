@@ -78,7 +78,7 @@ class DashboardApp(App):
                 with TabPane("Epics", id="epics"):
                     yield EpicsTab(self._filtered_epics())
                 with TabPane("Repository", id="repository"):
-                    yield RepoTab(self._build_repo_payload())
+                    yield RepoTab(self._build_repo_payload(), self.viewer_login)
             yield self.detail
         yield self.cmdbar
         yield self._status_line
@@ -137,6 +137,10 @@ class DashboardApp(App):
         from textual.widgets import DataTable, Tree
         widget = self._active_tab_widget()
         if widget is None:
+            return
+        # RepoTab is itself the focusable scroll container (no inner Tree).
+        if isinstance(widget, RepoTab):
+            widget.focus()
             return
         for cls in (DataTable, Tree):
             try:
@@ -245,7 +249,10 @@ class DashboardApp(App):
         for tab_id, factory in (
             ("sprint", lambda: SprintTab(self._filtered_sprint())),
             ("epics", lambda: EpicsTab(self._filtered_epics())),
-            ("repository", lambda: RepoTab(self._build_repo_payload())),
+            (
+                "repository",
+                lambda: RepoTab(self._build_repo_payload(), self.viewer_login),
+            ),
         ):
             pane = tabs.get_pane(tab_id)
             pane.remove_children()
@@ -341,13 +348,13 @@ class DashboardApp(App):
         await self._open_detail_for_current()
 
     async def on_tree_node_selected(self, event) -> None:
-        node = getattr(event, "node", None)
-        active = self.query_one(TabbedContent).active
-        if active == "repository" and node is not None:
-            data = node.data or {}
-            if "kind" not in data:  # repo group node, not a PR/issue leaf
-                node.toggle()       # expand/collapse on Enter
-                return
+        # Repository tab no longer uses a Tree (RepoTab is a VerticalScroll of
+        # cards; see RepoTab.CardActivated). This handler now only serves the
+        # Epics tab Tree.
+        await self._open_detail_for_current()
+
+    async def on_repo_tab_card_activated(self, event) -> None:
+        """RepoTab posts this when Enter activates a PR/issue card."""
         await self._open_detail_for_current()
 
     async def action_close_detail(self) -> None:

@@ -10,9 +10,21 @@
       {"__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS"},
       {"__typename": "CheckRun", "name": "unit", "status": "COMPLETED", "conclusion": "SUCCESS"}
     ],
-    "comments": [{"id": "c1"}, {"id": "c2"}],
+    "comments": [
+      {"id": "c1", "author": {"login": "alice"}, "createdAt": "2026-05-28T08:00:00Z"},
+      {"id": "c2", "author": {"login": "bob"}, "createdAt": "2026-05-29T09:30:00Z"}
+    ],
     "mergeable": "MERGEABLE",
+    "additions": 46,
+    "deletions": 11,
+    "changedFiles": 3,
+    "createdAt": "2026-05-20T12:00:00Z",
     "updatedAt": "2026-05-29T10:00:00Z",
+    "headRefName": "fix/crashloop-upgrade",
+    "labels": [{"name": "bug"}, {"name": "priority/high"}],
+    "latestReviews": [
+      {"author": {"login": "alice"}, "state": "APPROVED"}
+    ],
     "url": "https://github.com/canonical/microceph/pull/421"
   },
   {
@@ -25,9 +37,16 @@
     "statusCheckRollup": [
       {"__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "FAILURE"}
     ],
-    "comments": [{"id": "c1"}],
+    "comments": [],
     "mergeable": "CONFLICTING",
+    "additions": 120,
+    "deletions": 5,
+    "changedFiles": 1,
+    "createdAt": "2026-05-25T09:00:00Z",
     "updatedAt": "2026-05-29T11:00:00Z",
+    "headRefName": "csi/snapshot-fix",
+    "labels": [],
+    "latestReviews": [],
     "url": "https://github.com/canonical/microceph/pull/438"
   }
 ]

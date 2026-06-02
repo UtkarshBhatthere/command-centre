@@ -68,7 +68,9 @@ class GithubSource:
             "--search", "involves:@me state:open",
             "--json",
             "number,title,isDraft,author,reviewDecision,reviewRequests,"
-            "statusCheckRollup,comments,mergeable,updatedAt,url",
+            "statusCheckRollup,comments,mergeable,additions,deletions,"
+            "changedFiles,labels,latestReviews,createdAt,updatedAt,"
+            "headRefName,url",
         ))
         issue_task = asyncio.create_task(self._gh_json(
             "issue", "list", "--repo", repo,
@@ -111,6 +113,7 @@ class GithubSource:
         if not is_author and not is_review_requested:
             return None
         role = "author" if is_author else "reviewer"
+        _comments = p.get("comments") or []
         pr = {
             "number": p["number"],
             "title": p["title"],
@@ -123,10 +126,32 @@ class GithubSource:
             "checks_state": checks_state(
                 [normalize_check(c) for c in p.get("statusCheckRollup", [])]
             ),
-            "comment_count": len(p.get("comments") or []),
+            "comment_count": len(_comments),
             "mergeable": p.get("mergeable", "UNKNOWN"),
             "review_requested_of_me": is_review_requested,
             "new_activity": False,
+            # Rich card metadata
+            "additions": p.get("additions", 0),
+            "deletions": p.get("deletions", 0),
+            "changed_files": p.get("changedFiles", 0),
+            "created_at": p.get("createdAt", ""),
+            "updated_at": p.get("updatedAt", ""),
+            "head_ref": p.get("headRefName", ""),
+            "labels": [l.get("name", "") for l in p.get("labels") or []],
+            "last_comment": (
+                {
+                    "login": (_comments[-1].get("author") or {}).get("login", ""),
+                    "created_at": _comments[-1].get("createdAt", ""),
+                }
+                if _comments else None
+            ),
+            "reviewers": [
+                {
+                    "login": (r.get("author") or {}).get("login", ""),
+                    "state": r.get("state", ""),
+                }
+                for r in (p.get("latestReviews") or [])
+            ],
         }
         pr["primary_state"] = derive_primary_state(pr)
         return pr

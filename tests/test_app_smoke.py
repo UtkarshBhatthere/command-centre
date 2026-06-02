@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import types
 from pathlib import Path
 
 import pytest
@@ -226,7 +225,13 @@ async def test_detail_focused_on_open(config_path: Path, tmp_path: Path, monkeyp
 
 @pytest.mark.asyncio
 async def test_enter_on_repo_node_toggles_expand(config_path: Path, tmp_path: Path):
-    """Enter on a repo group node (no 'kind') toggles expand/collapse."""
+    """Enter on a repo header (RepoHeader row) toggles expand/collapse.
+
+    Option B: the repository tab is a VerticalScroll of card widgets, not a
+    Tree. The repo header is a RepoHeader row; activating it toggles the repo's
+    expand state via RepoTab.action_activate (which calls toggle_repo). Detail
+    must NOT open for a header.
+    """
     cache_root = tmp_path / "cache"
     cache = Cache(cache_root)
     cache.save(
@@ -255,39 +260,36 @@ async def test_enter_on_repo_node_toggles_expand(config_path: Path, tmp_path: Pa
     )
     app = DashboardApp(config_path=config_path, cache_root=cache_root)
     async with app.run_test() as pilot:
-        from textual.widgets import Tree, TabbedContent
+        from textual.widgets import TabbedContent
 
         # Switch to the repository tab.
         await pilot.press("3")
+        await pilot.pause()
         assert app.query_one(TabbedContent).active == "repository"
 
         repo_tab = app._active_tab_widget()
-        tree = repo_tab.query_one(Tree)
-        # The repo node is the first child of root; repos collapse-by-default.
-        repo_node = tree.root.children[0]
-        assert not repo_node.is_expanded, "repo node should start collapsed"
+        # Cursor starts on the (single) repo header; repos collapse-by-default.
+        assert not repo_tab.is_repo_expanded(0), "repo should start collapsed"
 
-        # Fire on_tree_node_selected with a synthetic event carrying the repo node.
-        await app.on_tree_node_selected(types.SimpleNamespace(node=repo_node))
+        # action_activate on the header → toggle_repo(0) → expand.
+        repo_tab.action_activate()
+        await pilot.pause()
+        assert repo_tab.is_repo_expanded(0), "activate on repo header should expand"
+        assert app.detail.display is False, "detail must NOT open for repo header"
 
-        assert repo_node.is_expanded, "Enter on repo node should expand it"
-        assert app.detail.display is False, "detail must NOT open for repo node"
-
-        # A second Enter collapses it again.
-        await app.on_tree_node_selected(types.SimpleNamespace(node=repo_node))
-        assert not repo_node.is_expanded, "second Enter on repo node should collapse it"
+        # A second activate collapses it again.
+        repo_tab.action_activate()
+        await pilot.pause()
+        assert not repo_tab.is_repo_expanded(0), "second activate should collapse"
 
 
 @pytest.mark.asyncio
 async def test_enter_on_repo_expands_via_keypress(config_path: Path, tmp_path: Path):
-    """Real bug repro: a full Enter keypress on a collapsed repo node must expand it.
+    """A full Enter keypress on the repo header (cursor on it) expands the repo.
 
-    Unlike test_enter_on_repo_node_toggles_expand (which calls the handler
-    directly and so bypasses Textual's auto_expand-on-select), this drives the
-    actual key path. With auto_expand=True the node auto-expands AND our handler
-    toggles → double-toggle → stays collapsed. With auto_expand=False on the
-    repo tree, our handler's toggle is the sole authority, so Enter expands a
-    collapsed repo and collapses an expanded one.
+    Option B drives the real key path: RepoTab owns focus, the cursor starts on
+    the repo header, and the `enter` Binding → action_activate → toggle_repo.
+    Single-toggle both ways (no Tree auto-expand double-fire to guard against).
     """
     cache_root = tmp_path / "cache"
     cache = Cache(cache_root)
@@ -318,44 +320,45 @@ async def test_enter_on_repo_expands_via_keypress(config_path: Path, tmp_path: P
     app = DashboardApp(config_path=config_path, cache_root=cache_root)
     async with app.run_test(size=(120, 35)) as pilot:
         from command_centre.widgets.repo_tab import RepoTab
-        from textual.widgets import Tree, TabbedContent
+        from textual.widgets import TabbedContent
 
         # Switch to the repository tab.
         await pilot.press("3")
         await pilot.pause()
         assert app.query_one(TabbedContent).active == "repository"
 
-        tree = app.query_one(RepoTab).query_one(Tree)
-        repo_node = tree.root.children[0]
-        assert not repo_node.is_expanded, "repo node should start collapsed"
+        repo_tab = app.query_one(RepoTab)
+        assert not repo_tab.is_repo_expanded(0), "repo should start collapsed"
         assert app.detail.display is False
 
-        # Target the repo node with the tree cursor. Root is line 0, the single
-        # repo node is line 1. Set explicitly for headless determinism.
-        tree.focus()
-        tree.cursor_line = 1
+        # RepoTab owns focus (app._focus_active_tab_widget focuses it); cursor
+        # starts on the repo header at index 0.
+        repo_tab.focus()
         await pilot.pause()
-        assert tree.cursor_node is repo_node, "cursor must be on the repo node"
+        assert app.focused is repo_tab, "RepoTab must own focus for key nav"
 
-        # Full Enter keypress: exercises Textual's select_cursor + auto_expand
-        # plus our on_tree_node_selected handler — the real double-fire path.
         await pilot.press("enter")
         await pilot.pause()
-        assert repo_node.is_expanded is True, (
-            "Enter on a collapsed repo must expand it (double-toggle bug if False)"
+        assert repo_tab.is_repo_expanded(0) is True, (
+            "Enter on a collapsed repo header must expand it"
         )
-        assert app.detail.display is False, "detail must NOT open for repo node"
+        assert app.detail.display is False, "detail must NOT open for repo header"
 
-        # Enter again toggles back: expanded → collapsed (single-toggle both ways).
+        # Enter again toggles back: expanded → collapsed.
         await pilot.press("enter")
         await pilot.pause()
-        assert repo_node.is_expanded is False, "second Enter must collapse the repo"
+        assert repo_tab.is_repo_expanded(0) is False, "second Enter must collapse"
         assert app.detail.display is False
 
 
 @pytest.mark.asyncio
 async def test_enter_on_pr_leaf_opens_detail(config_path: Path, tmp_path: Path, monkeypatch):
-    """Enter on a PR leaf (data has 'kind':'pr') opens the detail panel."""
+    """Enter on a PR card (data has 'kind':'pr') opens the detail panel.
+
+    Option B: expand the repo, move the cursor onto the PR card, then activate.
+    action_activate posts RepoTab.CardActivated, which app.on_repo_tab_card_
+    activated routes to _open_detail_for_current → detail.display = True.
+    """
     cache_root = tmp_path / "cache"
     cache = Cache(cache_root)
     cache.save(
@@ -399,26 +402,29 @@ async def test_enter_on_pr_leaf_opens_detail(config_path: Path, tmp_path: Path, 
 
     app = DashboardApp(config_path=config_path, cache_root=cache_root)
     async with app.run_test() as pilot:
-        from textual.widgets import Tree, TabbedContent
+        from textual.widgets import TabbedContent
 
         # Switch to the repository tab.
         await pilot.press("3")
+        await pilot.pause()
         assert app.query_one(TabbedContent).active == "repository"
 
         repo_tab = app._active_tab_widget()
-        tree = repo_tab.query_one(Tree)
-        repo_node = tree.root.children[0]
+        repo_tab.focus()
+        await pilot.pause()
 
-        # Expand the repo node first so the PR leaf exists in the cursor path.
-        await app.on_tree_node_selected(types.SimpleNamespace(node=repo_node))
-        assert repo_node.is_expanded
-
-        # Get the PR leaf (first child of the repo node).
-        pr_leaf = repo_node.children[0]
-        assert pr_leaf.data is not None and pr_leaf.data.get("kind") == "pr"
+        # Expand the repo so the PR card mounts and is selectable.
+        repo_tab.toggle_repo(0)
+        await pilot.pause()
+        # Cursor down from the header onto the PR card.
+        repo_tab.action_cursor_down()
+        await pilot.pause()
+        item = repo_tab.selected_item()
+        assert item is not None and item.get("kind") == "pr"
 
         assert app.detail.display is False
-        await app.on_tree_node_selected(types.SimpleNamespace(node=pr_leaf))
+        await pilot.press("enter")  # activate the PR card → CardActivated
+        await pilot.pause()
         assert app.detail.display is True
 
 

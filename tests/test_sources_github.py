@@ -62,7 +62,7 @@ async def test_fetch_repo_prs_and_issues(fixture_json, tmp_path):
     # #438: a FAILURE check → failing (priority beats action), reviewer requested.
     assert pr438["checks_state"] == "failing"
     assert pr438["primary_state"] == "failing"
-    assert pr438["comment_count"] == 1
+    assert pr438["comment_count"] == 0  # fixture has no comments on #438
     assert pr438["mergeable"] == "CONFLICTING"
     assert pr438["review_requested_of_me"] is True
 
@@ -453,3 +453,234 @@ def test_mark_new_activity_count_dropped():
     fresh = [{"number": 1, "comment_count": 3}]
     mark_new_activity(prev, fresh)
     assert fresh[0]["new_activity"] is False
+
+
+# --- Rich card metadata tests: _to_pr new mapped keys ---
+
+def _make_rich_pr(**overrides):
+    """Minimal raw gh PR dict with all new rich fields present."""
+    base = {
+        "number": 100,
+        "title": "rich pr",
+        "isDraft": False,
+        "author": {"login": "utkarshbhatt"},
+        "reviewDecision": None,
+        "reviewRequests": [],
+        "statusCheckRollup": [],
+        "comments": [
+            {"id": "c1", "author": {"login": "alice"}, "createdAt": "2026-05-28T08:00:00Z"},
+            {"id": "c2", "author": {"login": "bob"}, "createdAt": "2026-05-29T09:30:00Z"},
+        ],
+        "mergeable": "MERGEABLE",
+        "additions": 46,
+        "deletions": 11,
+        "changedFiles": 3,
+        "createdAt": "2026-05-20T12:00:00Z",
+        "updatedAt": "2026-05-29T10:00:00Z",
+        "headRefName": "fix/my-branch",
+        "labels": [{"name": "bug"}, {"name": "priority/high"}],
+        "latestReviews": [
+            {"author": {"login": "alice"}, "state": "APPROVED"},
+            {"author": {"login": "carol"}, "state": "CHANGES_REQUESTED"},
+        ],
+        "url": "https://github.com/org/repo/pull/100",
+    }
+    base.update(overrides)
+    return base
+
+
+@pytest.mark.asyncio
+async def test_to_pr_diff_size_fields(tmp_path):
+    """additions, deletions, changed_files are mapped from camelCase gh fields."""
+    (pr,) = await _fetch_prs([_make_rich_pr()], tmp_path)
+    assert pr["additions"] == 46
+    assert pr["deletions"] == 11
+    assert pr["changed_files"] == 3
+
+
+@pytest.mark.asyncio
+async def test_to_pr_timestamps(tmp_path):
+    """created_at and updated_at are mapped as ISO strings."""
+    (pr,) = await _fetch_prs([_make_rich_pr()], tmp_path)
+    assert pr["created_at"] == "2026-05-20T12:00:00Z"
+    assert pr["updated_at"] == "2026-05-29T10:00:00Z"
+
+
+@pytest.mark.asyncio
+async def test_to_pr_head_ref(tmp_path):
+    """head_ref is mapped from headRefName."""
+    (pr,) = await _fetch_prs([_make_rich_pr()], tmp_path)
+    assert pr["head_ref"] == "fix/my-branch"
+
+
+@pytest.mark.asyncio
+async def test_to_pr_labels_names_only(tmp_path):
+    """labels maps each label object to just its name string."""
+    (pr,) = await _fetch_prs([_make_rich_pr()], tmp_path)
+    assert pr["labels"] == ["bug", "priority/high"]
+
+
+@pytest.mark.asyncio
+async def test_to_pr_labels_empty(tmp_path):
+    """Empty labels list maps to []."""
+    (pr,) = await _fetch_prs([_make_rich_pr(labels=[])], tmp_path)
+    assert pr["labels"] == []
+
+
+@pytest.mark.asyncio
+async def test_to_pr_last_comment_with_comments(tmp_path):
+    """last_comment is the last comment's {login, created_at} when comments are present."""
+    (pr,) = await _fetch_prs([_make_rich_pr()], tmp_path)
+    assert pr["last_comment"] == {
+        "login": "bob",
+        "created_at": "2026-05-29T09:30:00Z",
+    }
+
+
+@pytest.mark.asyncio
+async def test_to_pr_last_comment_empty_comments(tmp_path):
+    """last_comment is None when the comments list is empty."""
+    (pr,) = await _fetch_prs([_make_rich_pr(comments=[])], tmp_path)
+    assert pr["last_comment"] is None
+
+
+@pytest.mark.asyncio
+async def test_to_pr_last_comment_null_comments(tmp_path):
+    """last_comment is None when comments key is absent."""
+    raw = _make_rich_pr()
+    raw.pop("comments")
+    (pr,) = await _fetch_prs([raw], tmp_path)
+    assert pr["last_comment"] is None
+
+
+@pytest.mark.asyncio
+async def test_to_pr_reviewers_populated(tmp_path):
+    """reviewers maps latestReviews to [{login, state}] list."""
+    (pr,) = await _fetch_prs([_make_rich_pr()], tmp_path)
+    assert pr["reviewers"] == [
+        {"login": "alice", "state": "APPROVED"},
+        {"login": "carol", "state": "CHANGES_REQUESTED"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_to_pr_reviewers_empty(tmp_path):
+    """reviewers is [] when latestReviews is empty."""
+    (pr,) = await _fetch_prs([_make_rich_pr(latestReviews=[])], tmp_path)
+    assert pr["reviewers"] == []
+
+
+@pytest.mark.asyncio
+async def test_to_pr_reviewers_null_latest_reviews(tmp_path):
+    """reviewers is [] when latestReviews key is absent."""
+    raw = _make_rich_pr()
+    raw.pop("latestReviews")
+    (pr,) = await _fetch_prs([raw], tmp_path)
+    assert pr["reviewers"] == []
+
+
+@pytest.mark.asyncio
+async def test_to_pr_missing_rich_fields_default_to_zero_empty(tmp_path):
+    """When new fields are absent from the raw dict, mapped values use safe defaults."""
+    raw = {
+        "number": 200,
+        "title": "legacy pr",
+        "isDraft": False,
+        "author": {"login": "utkarshbhatt"},
+        "reviewDecision": None,
+        "reviewRequests": [],
+        "statusCheckRollup": [],
+        "comments": [],
+        "mergeable": "UNKNOWN",
+        "url": "https://github.com/org/repo/pull/200",
+        # No additions/deletions/changedFiles/createdAt/headRefName/labels/latestReviews
+    }
+    (pr,) = await _fetch_prs([raw], tmp_path)
+    assert pr["additions"] == 0
+    assert pr["deletions"] == 0
+    assert pr["changed_files"] == 0
+    assert pr["created_at"] == ""
+    assert pr["head_ref"] == ""
+    assert pr["labels"] == []
+    assert pr["last_comment"] is None
+    assert pr["reviewers"] == []
+
+
+@pytest.mark.asyncio
+async def test_fixture_pr421_rich_fields(fixture_json, tmp_path):
+    """Fixture PR #421 has the extended rich fields correctly mapped."""
+    pr_json = json.dumps(fixture_json("gh_pr_list.json")).encode()
+    issue_json = b"[]"
+
+    async def fake_exec(*cmd, **_kwargs):
+        proc = AsyncMock()
+        if "pr" in cmd:
+            proc.communicate.return_value = (pr_json, b"")
+        else:
+            proc.communicate.return_value = (issue_json, b"")
+        proc.returncode = 0
+        return proc
+
+    from command_centre.cache import Cache
+    from command_centre.sources.github import GithubSource
+    from unittest.mock import patch
+
+    cache = Cache(tmp_path)
+    source = GithubSource(
+        repos=["canonical/microceph"], cache=cache, viewer_login="utkarshbhatt"
+    )
+    with patch(
+        "command_centre.sources.github.asyncio.create_subprocess_exec",
+        side_effect=fake_exec,
+    ):
+        payload = await source.fetch()
+
+    pr421 = payload["repos"][0]["prs"][0]
+    assert pr421["additions"] == 46
+    assert pr421["deletions"] == 11
+    assert pr421["changed_files"] == 3
+    assert pr421["created_at"] == "2026-05-20T12:00:00Z"
+    assert pr421["updated_at"] == "2026-05-29T10:00:00Z"
+    assert pr421["head_ref"] == "fix/crashloop-upgrade"
+    assert pr421["labels"] == ["bug", "priority/high"]
+    assert pr421["last_comment"] == {"login": "bob", "created_at": "2026-05-29T09:30:00Z"}
+    assert pr421["reviewers"] == [{"login": "alice", "state": "APPROVED"}]
+
+
+@pytest.mark.asyncio
+async def test_fixture_pr438_no_comments_no_labels(fixture_json, tmp_path):
+    """Fixture PR #438 has no comments → last_comment None, no labels → []."""
+    pr_json = json.dumps(fixture_json("gh_pr_list.json")).encode()
+    issue_json = b"[]"
+
+    async def fake_exec(*cmd, **_kwargs):
+        proc = AsyncMock()
+        if "pr" in cmd:
+            proc.communicate.return_value = (pr_json, b"")
+        else:
+            proc.communicate.return_value = (issue_json, b"")
+        proc.returncode = 0
+        return proc
+
+    from command_centre.cache import Cache
+    from command_centre.sources.github import GithubSource
+    from unittest.mock import patch
+
+    cache = Cache(tmp_path)
+    source = GithubSource(
+        repos=["canonical/microceph"], cache=cache, viewer_login="utkarshbhatt"
+    )
+    with patch(
+        "command_centre.sources.github.asyncio.create_subprocess_exec",
+        side_effect=fake_exec,
+    ):
+        payload = await source.fetch()
+
+    pr438 = payload["repos"][0]["prs"][1]
+    assert pr438["last_comment"] is None
+    assert pr438["labels"] == []
+    assert pr438["reviewers"] == []
+    assert pr438["additions"] == 120
+    assert pr438["deletions"] == 5
+    assert pr438["changed_files"] == 1
+    assert pr438["head_ref"] == "csi/snapshot-fix"
