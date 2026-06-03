@@ -17,15 +17,7 @@ offline against the last refresh.
 You need [`uv`](https://github.com/astral-sh/uv) and the GitHub CLI
 [`gh`](https://cli.github.com/), already authenticated (`gh auth status` green).
 
-**1. Jira credentials** — create `~/.config/jira-env.sh` (then `chmod 600`):
-
-```sh
-export JIRA_BASE_URL=https://warthogs.atlassian.net
-export JIRA_EMAIL=your.email@canonical.com
-export JIRA_API_TOKEN=...   # https://id.atlassian.com/manage-profile/security/api-tokens
-```
-
-**2. Config** — copy the example and edit it:
+**1. Config** — copy the example and edit it:
 
 ```sh
 mkdir -p ~/.config/command-centre
@@ -37,6 +29,7 @@ cp config.example.yaml ~/.config/command-centre/config.yaml
 | `jira.project_key` | Your project, e.g. `CEPH`. |
 | `jira.board_id` | The number in your Jira board URL (`/boards/NNNN`). Must be the **Scrum / Sprint** board, not the Epics board. |
 | `jira.epics_jql` | JQL for the Epics tab. Default: your own non-done epics. |
+| `jira.auth` | Your Jira credentials — see below. |
 | `github.repos` | List of `owner/repo` you want to track. You can also add/remove these live with `:add` / `:rm`. |
 | `ui.default_tab` | Which tab opens on launch: `sprint`, `epics`, or `repository`. |
 
@@ -44,10 +37,31 @@ cp config.example.yaml ~/.config/command-centre/config.yaml
 > but not yet wired up — the detail pane is always the right-side panel and the
 > keys are fixed (see the Keys table). Leave them at their defaults.
 
+**2. Jira credentials** — put them in the `jira.auth` block of the config:
+
+```yaml
+jira:
+  # ...
+  auth:
+    base_url: https://warthogs.atlassian.net
+    email: your.email@canonical.com
+    token: <your API token>   # https://id.atlassian.com/manage-profile/security/api-tokens
+    # token_command: pass show jira/api-token   # …or fetch it from a secret store
+```
+
+If you put the token inline, **`chmod 600 ~/.config/command-centre/config.yaml`** —
+it holds a secret. To keep the token out of the file, use `token_command`
+instead (any command whose stdout is the token).
+
+> **Environment variables override the config.** If `JIRA_BASE_URL` /
+> `JIRA_EMAIL` / `JIRA_API_TOKEN` are set in your shell (e.g. you
+> `source ~/.config/jira-env.sh`), those win — so an existing sourced-env
+> setup keeps working unchanged, and you can leave `jira.auth` out entirely.
+
 **3. Run:**
 
 ```sh
-source ~/.config/jira-env.sh && uv run command-centre
+uv run command-centre
 ```
 
 On first launch the tabs are empty until you refresh — press **`r`**.

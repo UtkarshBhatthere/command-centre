@@ -3,13 +3,29 @@ jira:
   board_id: 1234
   epics_jql: 'project = CEPH AND issuetype = Epic AND assignee = currentUser() AND statusCategory != Done'
 
+  # Jira credentials. With this block you can launch with just
+  # `uv run command-centre` — no `source jira-env.sh` needed.
+  #
+  # Environment variables ALWAYS override these (JIRA_BASE_URL / JIRA_EMAIL /
+  # JIRA_API_TOKEN), so an existing sourced-env setup keeps working unchanged.
+  #
+  # The token may be given inline OR fetched from a secret store via a command.
+  # If you put the token inline, `chmod 600` this file — it holds a secret.
+  auth:
+    base_url: https://warthogs.atlassian.net
+    email: your.email@canonical.com
+    token: paste-your-api-token-here
+    # token_command: pass show jira/api-token   # alternative: fetch from a secret store
+
 github:
   repos:
     - canonical/microceph
     - canonical/ceph-csi-operator
 
 ui:
-  default_tab: sprint     # sprint | epics | repository
-  detail_pane: right      # right | bottom | overlay
-  refresh_key: r
-  quit_key: q
+  default_tab: sprint       # sprint | epics | repository  (which tab opens on launch)
+  # The keys below are reserved but not yet wired up — the detail pane is always
+  # the right-side panel and the refresh/quit keys are fixed. Leave as-is.
+  # detail_pane: right
+  # refresh_key: r
+  # quit_key: q
