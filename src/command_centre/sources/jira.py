@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
+
+if TYPE_CHECKING:
+    from command_centre.config import JiraAuthConfig
 
 
 _TIMEOUT = httpx.Timeout(15.0)
@@ -22,16 +26,62 @@ class JiraCreds:
 
     @classmethod
     def from_env(cls) -> JiraCreds:
-        try:
-            return cls(
-                base_url=os.environ["JIRA_BASE_URL"].rstrip("/"),
-                email=os.environ["JIRA_EMAIL"],
-                token=os.environ["JIRA_API_TOKEN"],
+        return cls.resolve(None)
+
+    @classmethod
+    def resolve(cls, auth: "JiraAuthConfig | None") -> JiraCreds:
+        """Resolve creds from env vars, falling back to a config `jira.auth` block.
+
+        Per field, an env var beats the config value, so the old
+        `source jira-env.sh` flow keeps working unchanged. The token also
+        resolves from `auth.token_command` (a shell command whose stdout is the
+        token) when there's no env/inline token — for secret stores like `pass`.
+        """
+        base_url = os.environ.get("JIRA_BASE_URL") or (auth.base_url if auth else None)
+        email = os.environ.get("JIRA_EMAIL") or (auth.email if auth else None)
+        token = cls._resolve_token(auth)
+
+        missing = [
+            name
+            for name, val in (
+                ("base_url", base_url),
+                ("email", email),
+                ("token", token),
             )
-        except KeyError as e:
+            if not val
+        ]
+        if missing:
             raise JiraError(
-                f"missing env var {e.args[0]}; source ~/.config/jira-env.sh first"
-            ) from e
+                f"missing Jira {', '.join(missing)}: set JIRA_BASE_URL / JIRA_EMAIL "
+                "/ JIRA_API_TOKEN, or add a jira.auth block to config.yaml"
+            )
+        return cls(base_url=base_url.rstrip("/"), email=email, token=token)
+
+    @staticmethod
+    def _resolve_token(auth: "JiraAuthConfig | None") -> str | None:
+        env = os.environ.get("JIRA_API_TOKEN")
+        if env:
+            return env
+        if auth is None:
+            return None
+        if auth.token:
+            return auth.token
+        if auth.token_command:
+            try:
+                out = subprocess.run(
+                    auth.token_command,
+                    shell=True,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    timeout=10,
+                )
+            except (subprocess.SubprocessError, OSError) as e:
+                raise JiraError(
+                    f"jira.auth.token_command failed: {e}"
+                ) from e
+            return out.stdout.strip()
+        return None
 
 
 class JiraClient:

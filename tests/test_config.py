@@ -81,3 +81,53 @@ def test_invalid_default_tab_raises(tmp_path: Path):
     p.write_text(VALID_YAML.replace("default_tab: sprint", "default_tab: bogus"))
     with pytest.raises(ConfigError, match="default_tab"):
         load_config(p)
+
+
+# ---------------------------------------------------------------------------
+# jira.auth block — creds in config so no `source jira-env.sh` is needed.
+# ---------------------------------------------------------------------------
+
+_AUTH_YAML = """\
+jira:
+  project_key: CEPH
+  board_id: 1234
+  epics_jql: 'project = CEPH AND issuetype = Epic'
+  auth:
+    base_url: https://warthogs.atlassian.net
+    email: me@canonical.com
+    token: sekret-token
+github:
+  repos: []
+ui:
+  default_tab: sprint
+"""
+
+
+def test_jira_auth_block_parsed(tmp_path: Path):
+    p = tmp_path / "config.yaml"
+    p.write_text(_AUTH_YAML)
+    cfg = load_config(p)
+    assert cfg.jira.auth is not None
+    assert cfg.jira.auth.base_url == "https://warthogs.atlassian.net"
+    assert cfg.jira.auth.email == "me@canonical.com"
+    assert cfg.jira.auth.token == "sekret-token"
+    assert cfg.jira.auth.token_command is None
+
+
+def test_jira_auth_absent_is_none(tmp_path: Path):
+    p = tmp_path / "config.yaml"
+    p.write_text(VALID_YAML)
+    cfg = load_config(p)
+    assert cfg.jira.auth is None
+
+
+def test_jira_auth_token_command_parsed(tmp_path: Path):
+    p = tmp_path / "config.yaml"
+    p.write_text(
+        _AUTH_YAML.replace(
+            "    token: sekret-token", "    token_command: pass show jira"
+        )
+    )
+    cfg = load_config(p)
+    assert cfg.jira.auth.token_command == "pass show jira"
+    assert cfg.jira.auth.token is None

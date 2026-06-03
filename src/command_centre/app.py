@@ -18,7 +18,7 @@ from command_centre.detail.github_fetcher import fetch_issue_detail, fetch_pr_de
 from command_centre.detail.jira_fetcher import fetch_ticket_detail
 from command_centre.keys import BINDINGS
 from command_centre.sources.github import GithubSource, repo_cache_key
-from command_centre.sources.jira import JiraSource
+from command_centre.sources.jira import JiraCreds, JiraSource
 from command_centre.widgets.cmdbar import CommandBar, parse_command
 from command_centre.widgets.detail import DetailPane
 from command_centre.widgets.epics_tab import EpicsTab
@@ -57,6 +57,7 @@ class DashboardApp(App):
             project_key=self.config.jira.project_key,
             epics_jql=self.config.jira.epics_jql,
             cache=self.cache,
+            creds=JiraCreds.resolve(self.config.jira.auth),
         )
         self.github = GithubSource(
             repos=list(self.config.github.repos),

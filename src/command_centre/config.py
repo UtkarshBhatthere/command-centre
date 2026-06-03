@@ -16,10 +16,26 @@ class ConfigError(Exception):
 
 
 @dataclass
+class JiraAuthConfig:
+    """Jira credentials sourced from config.yaml (env vars still override).
+
+    `token` is the literal API token; `token_command` is a shell command whose
+    stdout is the token (for secret stores like `pass`/`secret-tool`). At most
+    one is needed — env > token_command > token is resolved in JiraCreds.
+    """
+
+    base_url: str | None = None
+    email: str | None = None
+    token: str | None = None
+    token_command: str | None = None
+
+
+@dataclass
 class JiraConfig:
     project_key: str
     board_id: int
     epics_jql: str
+    auth: JiraAuthConfig | None = None
 
 
 @dataclass
@@ -75,10 +91,22 @@ def _validate(raw: dict) -> Config:
         raise ConfigError("jira.project_key must be string")
     if not isinstance(jira_raw.get("epics_jql"), str):
         raise ConfigError("jira.epics_jql must be string")
+    auth_raw = jira_raw.get("auth")
+    auth = None
+    if auth_raw is not None:
+        if not isinstance(auth_raw, dict):
+            raise ConfigError("jira.auth must be a mapping")
+        auth = JiraAuthConfig(
+            base_url=auth_raw.get("base_url"),
+            email=auth_raw.get("email"),
+            token=auth_raw.get("token"),
+            token_command=auth_raw.get("token_command"),
+        )
     jira = JiraConfig(
         project_key=jira_raw["project_key"],
         board_id=jira_raw["board_id"],
         epics_jql=jira_raw["epics_jql"],
+        auth=auth,
     )
 
     gh_raw = raw.get("github", {})
