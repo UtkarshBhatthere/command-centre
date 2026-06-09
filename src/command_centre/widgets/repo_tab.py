@@ -229,6 +229,26 @@ def _color_card_body(pr: dict, now: datetime, viewer_login: str) -> list[Text]:
     return [t_identity, t_status, t_activity, t_footer]
 
 
+def _color_issue_card_title(issue: dict) -> Text:
+    """Title row "◉ #<num>  <title>  [role]" — glyph dim, role tag appended."""
+    text = Text()
+    text.append("◉", style="dim")
+    text.append(f" #{issue['number']}  {issue['title']}")
+    text.append(f"  [{issue.get('role', '')}]", style="dim")
+    return text
+
+
+def _color_issue_card_body(issue: dict, now: datetime) -> list[Text]:
+    """Color the 2 issue body lines (identity dim, activity cyan-⬆ when new)."""
+    identity, activity = _cards.issue_card_lines(issue, now)
+    t_identity = Text(identity, style="dim")
+    if activity.startswith("⬆"):
+        t_activity = Text(activity, style="cyan")
+    else:
+        t_activity = Text(activity, style="dim")
+    return [t_identity, t_activity]
+
+
 # ---------------------------------------------------------------------------
 # Row widgets
 # ---------------------------------------------------------------------------
@@ -287,16 +307,36 @@ class PrCard(Static):
         return Text("\n").join(out)
 
 
-class IssueRow(Static):
-    """A compact one-line issue row (no card treatment — spec §2)."""
+class IssueCard(Static):
+    """A bordered 3-line issue card — lighter sibling of PrCard (spec §1).
 
-    def __init__(self, issue: dict, repo_name: str) -> None:
-        self.text = (
-            f"Iss #{issue['number']}  {issue['title']}  [{issue['role']}]"
-        )
-        super().__init__(self.text)
+    Same store-lines / truncate-on-render pattern as PrCard so the card never
+    wraps and stays exactly 3 lines, including when the detail pane narrows it.
+    Keeps the {"kind": "issue", ...} data contract, so the detail pane and the
+    app selection contract are unchanged.
+    """
+
+    def __init__(self, issue: dict, repo_name: str, now: datetime) -> None:
+        title = _color_issue_card_title(issue)
+        body = _color_issue_card_body(issue, now)
+        self._lines: list[Text] = [title, *body]
+        content = Text("\n").join(self._lines)
+        super().__init__(content)
+        self.text = content.plain
         self.data = {"kind": "issue", "repo": repo_name, **issue}
-        self.add_class("issue-row")
+        self.add_class("issue-card")
+
+    def render(self) -> Text:
+        """Truncate each line to the current content width (… overflow)."""
+        width = self.content_size.width
+        if width <= 0:
+            return Text("\n").join(self._lines)
+        out: list[Text] = []
+        for line in self._lines:
+            clipped = line.copy()
+            clipped.truncate(width, overflow="ellipsis")
+            out.append(clipped)
+        return Text("\n").join(out)
 
 
 # ---------------------------------------------------------------------------
@@ -322,9 +362,16 @@ class RepoTab(VerticalScroll):
         margin: 0 0 0 2;
     }
     RepoTab .pr-card.draft { text-style: dim; }
-    RepoTab .issue-row { margin: 0 0 0 2; color: $text-muted; }
+    RepoTab .issue-card {
+        width: 1fr;
+        border: round $panel-darken-1;
+        padding: 0 1;
+        margin: 0 0 0 2;
+        color: $text-muted;
+    }
     RepoTab .selected { background: $accent 25%; }
     RepoTab .pr-card.selected { border: round $accent; background: $accent 25%; }
+    RepoTab .issue-card.selected { border: round $accent; background: $accent 25%; }
     RepoTab .repo-header.selected { background: $accent 30%; }
     """
 
@@ -380,7 +427,7 @@ class RepoTab(VerticalScroll):
             for pr in repo.get("prs", []):
                 yield PrCard(pr, repo["name"], self._now, self.viewer_login)
             for issue in repo.get("issues", []):
-                yield IssueRow(issue, repo["name"])
+                yield IssueCard(issue, repo["name"], self._now)
 
     def on_mount(self) -> None:
         self._refresh_rows()
@@ -390,7 +437,7 @@ class RepoTab(VerticalScroll):
     def _refresh_rows(self) -> None:
         """Recollect the flat selectable-row list and re-apply the highlight."""
         self._rows = list(
-            self.query("RepoHeader, PrCard, IssueRow").results(Static)
+            self.query("RepoHeader, PrCard, IssueCard").results(Static)
         )
         if self._cursor >= len(self._rows):
             self._cursor = max(0, len(self._rows) - 1)
@@ -466,7 +513,7 @@ class RepoTab(VerticalScroll):
 
     def selected_item(self) -> dict | None:
         row = self._current_row()
-        if isinstance(row, (PrCard, IssueRow)):
+        if isinstance(row, (PrCard, IssueCard)):
             return row.data
         if isinstance(row, RepoHeader):
             return row.repo

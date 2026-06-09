@@ -727,3 +727,115 @@ async def test_priority_subsort_within_status():
         assert keys == ["CEPH-MED", "CEPH-LOW"], (
             f"Expected Medium before Low, got: {keys}"
         )
+
+
+# ---------------------------------------------------------------------------
+# IssueCard
+# ---------------------------------------------------------------------------
+
+from command_centre.widgets.repo_tab import IssueCard
+
+
+_ISSUE_REPO = {
+    "repos": [
+        {
+            "name": "canonical/microceph",
+            "error": None,
+            "prs": [],
+            "issues": [
+                {
+                    "number": 88,
+                    "title": "osd flap",
+                    "state": "open",
+                    "role": "assignee",
+                    "url": "https://github.com/canonical/microceph/issues/88",
+                    "author": "bob",
+                    "created_at": "2026-05-24T10:00:00Z",
+                    "updated_at": "2026-05-29T10:00:00Z",
+                    "comment_count": 3,
+                    "new_activity": True,
+                    "last_comment": {"login": "you", "created_at": "2026-05-31T07:00:00Z"},
+                },
+            ],
+        },
+    ]
+}
+
+
+class _IssueApp(App):
+    def compose(self) -> ComposeResult:
+        yield RepoTab(_ISSUE_REPO)
+
+
+@pytest.mark.asyncio
+async def test_issue_card_renders_three_lines():
+    app = _IssueApp()
+    async with app.run_test() as pilot:
+        tab = app.query_one(RepoTab)
+        tab.toggle_repo(0)
+        await pilot.pause()
+        cards = list(tab.query(IssueCard).results(IssueCard))
+        assert len(cards) == 1
+        lines = cards[0].text.split("\n")
+        assert len(lines) == 3
+        assert lines[0] == "◉ #88  osd flap  [assignee]"
+        assert lines[1].startswith("bob · opened")
+        assert lines[2].startswith("⬆ 3 comments · last: you")
+
+
+@pytest.mark.asyncio
+async def test_issue_card_data_kind_is_issue():
+    app = _IssueApp()
+    async with app.run_test() as pilot:
+        tab = app.query_one(RepoTab)
+        tab.toggle_repo(0)
+        await pilot.pause()
+        card = list(tab.query(IssueCard).results(IssueCard))[0]
+        assert card.data["kind"] == "issue"
+        assert card.data["number"] == 88
+        assert card.data["url"].endswith("/issues/88")
+
+
+@pytest.mark.asyncio
+async def test_issue_card_selectable_after_pr_cards():
+    app = _IssueApp()
+    async with app.run_test() as pilot:
+        tab = app.query_one(RepoTab)
+        tab.toggle_repo(0)
+        await pilot.pause()
+        # header (cursor restored) → down lands on the issue card
+        await pilot.press("down")
+        await pilot.pause()
+        item = tab.selected_item()
+        assert item is not None
+        assert item["kind"] == "issue"
+        assert tab.selected_url().endswith("/issues/88")
+
+
+@pytest.mark.asyncio
+async def test_issue_card_minimal_fields_does_not_crash():
+    minimal = {
+        "repos": [{
+            "name": "r/r",
+            "error": None,
+            "prs": [],
+            "issues": [{
+                "number": 1, "title": "t", "state": "open",
+                "role": "author", "url": "https://x/issues/1",
+            }],
+        }]
+    }
+
+    class _App(App):
+        def compose(self) -> ComposeResult:
+            yield RepoTab(minimal)
+
+    app = _App()
+    async with app.run_test() as pilot:
+        tab = app.query_one(RepoTab)
+        tab.toggle_repo(0)
+        await pilot.pause()
+        card = list(tab.query(IssueCard).results(IssueCard))[0]
+        lines = card.text.split("\n")
+        assert lines[0] == "◉ #1  t  [author]"
+        assert lines[2] == "no comments"
