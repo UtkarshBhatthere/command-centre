@@ -684,3 +684,99 @@ async def test_fixture_pr438_no_comments_no_labels(fixture_json, tmp_path):
     assert pr438["deletions"] == 5
     assert pr438["changed_files"] == 1
     assert pr438["head_ref"] == "csi/snapshot-fix"
+
+
+# ---------------------------------------------------------------------------
+# Issue field mapping + new_activity over issues
+# ---------------------------------------------------------------------------
+
+# Viewer login used by the _fetch_prs / _exec_with_prs helpers above.
+_VIEWER = "utkarshbhatt"
+
+
+async def _fetch_repo(prs, tmp_path, cache=None, issues=None):
+    """Like _fetch_prs but returns the whole repo dict (prs + issues)."""
+    cache = cache or Cache(tmp_path)
+    source = GithubSource(repos=["org/repo"], cache=cache, viewer_login=_VIEWER)
+    with patch(
+        "command_centre.sources.github.asyncio.create_subprocess_exec",
+        side_effect=_exec_with_prs(prs, issues),
+    ):
+        payload = await source.fetch()
+    return payload["repos"][0]
+
+
+@pytest.mark.asyncio
+async def test_to_issue_rich_fields(tmp_path):
+    issues = [
+        {
+            "number": 88,
+            "title": "osd flap",
+            "author": {"login": _VIEWER},
+            "assignees": [],
+            "url": "https://github.com/org/repo/issues/88",
+            "createdAt": "2026-05-20T10:00:00Z",
+            "updatedAt": "2026-05-29T09:30:00Z",
+            "comments": [
+                {"author": {"login": "bob"}, "createdAt": "2026-05-29T09:30:00Z"},
+            ],
+        }
+    ]
+    repo = await _fetch_repo([], tmp_path, issues=issues)
+    iss = repo["issues"][0]
+    assert iss["created_at"] == "2026-05-20T10:00:00Z"
+    assert iss["updated_at"] == "2026-05-29T09:30:00Z"
+    assert iss["comment_count"] == 1
+    assert iss["last_comment"] == {"login": "bob", "created_at": "2026-05-29T09:30:00Z"}
+    assert iss["new_activity"] is False
+
+
+@pytest.mark.asyncio
+async def test_to_issue_no_comments(tmp_path):
+    issues = [
+        {
+            "number": 88,
+            "title": "osd flap",
+            "author": {"login": _VIEWER},
+            "assignees": [],
+            "url": "https://github.com/org/repo/issues/88",
+            "createdAt": "2026-05-20T10:00:00Z",
+            "updatedAt": "2026-05-20T10:00:00Z",
+        }
+    ]
+    repo = await _fetch_repo([], tmp_path, issues=issues)
+    iss = repo["issues"][0]
+    assert iss["comment_count"] == 0
+    assert iss["last_comment"] is None
+
+
+@pytest.mark.asyncio
+async def test_issue_new_activity_set_from_prev_cache(tmp_path):
+    """A known issue whose comment_count grew between refreshes flips new_activity."""
+    cache = Cache(tmp_path)
+
+    def _issue(comment_count):
+        return [{
+            "number": 88,
+            "title": "osd flap",
+            "author": {"login": _VIEWER},
+            "assignees": [],
+            "url": "https://github.com/org/repo/issues/88",
+            "createdAt": "2026-05-20T10:00:00Z",
+            "updatedAt": "2026-05-20T10:00:00Z",
+            "comments": [
+                {"author": {"login": "x"}, "createdAt": "2026-05-20T10:00:00Z"}
+                for _ in range(comment_count)
+            ],
+        }]
+
+    first = (await _fetch_repo([], tmp_path, cache=cache, issues=_issue(2)))["issues"][0]
+    assert first["comment_count"] == 2
+    assert first["new_activity"] is False
+
+    second = (await _fetch_repo([], tmp_path, cache=cache, issues=_issue(4)))["issues"][0]
+    assert second["comment_count"] == 4
+    assert second["new_activity"] is True
+
+    third = (await _fetch_repo([], tmp_path, cache=cache, issues=_issue(4)))["issues"][0]
+    assert third["new_activity"] is False

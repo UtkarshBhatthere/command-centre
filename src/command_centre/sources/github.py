@@ -34,17 +34,19 @@ def derive_primary_state(pr: dict) -> str:
     return "open"
 
 
-def mark_new_activity(prev_prs: list[dict], fresh_prs: list[dict]) -> None:
-    """Set new_activity on each fresh PR by diffing comment_count vs prev cache.
+def mark_new_activity(prev_items: list[dict], fresh_items: list[dict]) -> None:
+    """Set new_activity on each fresh item by diffing comment_count vs prev cache.
 
-    Mutates fresh_prs in place. A PR's new_activity flips True only when it was
-    seen in the previous refresh AND its comment_count grew. First-ever sightings
-    (number absent from prev) stay False. PRs dropped from fresh are simply ignored.
+    Works for both PRs and issues (any dict with number + comment_count).
+    Mutates fresh_items in place. An item's new_activity flips True only when
+    it was seen in the previous refresh AND its comment_count grew. First-ever
+    sightings (number absent from prev) stay False. Items dropped from fresh
+    are simply ignored.
     """
-    prev_counts = {p["number"]: p.get("comment_count", 0) for p in prev_prs}
-    for pr in fresh_prs:
-        prev_c = prev_counts.get(pr["number"])
-        pr["new_activity"] = prev_c is not None and pr["comment_count"] > prev_c
+    prev_counts = {it["number"]: it.get("comment_count", 0) for it in prev_items}
+    for item in fresh_items:
+        prev_c = prev_counts.get(item["number"])
+        item["new_activity"] = prev_c is not None and item["comment_count"] > prev_c
 
 
 class GithubSource:
@@ -75,7 +77,7 @@ class GithubSource:
         issue_task = asyncio.create_task(self._gh_json(
             "issue", "list", "--repo", repo,
             "--search", "involves:@me state:open",
-            "--json", "number,title,author,assignees,url",
+            "--json", "number,title,author,assignees,url,createdAt,updatedAt,comments",
         ))
         try:
             pr_raw, issue_raw = await asyncio.gather(pr_task, issue_task)
@@ -88,6 +90,7 @@ class GithubSource:
         prs = [pr for p in pr_raw if (pr := self._to_pr(p)) is not None]
         mark_new_activity((prev or {}).get("prs", []), prs)
         issues = [issue for i in issue_raw if (issue := self._to_issue(i)) is not None]
+        mark_new_activity((prev or {}).get("issues", []), issues)
         payload = {"name": repo, "prs": prs, "issues": issues, "error": None}
         self.cache.save(repo_cache_key(repo), payload)
         return payload
@@ -165,12 +168,25 @@ class GithubSource:
             role = "assignee"
         else:
             return None
+        comments = i.get("comments") or []
         return {
             "number": i["number"],
             "title": i["title"],
             "state": "open",
             "role": role,
             "url": i["url"],
+            "author": author,
+            "created_at": i.get("createdAt", ""),
+            "updated_at": i.get("updatedAt", ""),
+            "comment_count": len(comments),
+            "last_comment": (
+                {
+                    "login": (comments[-1].get("author") or {}).get("login", ""),
+                    "created_at": comments[-1].get("createdAt", ""),
+                }
+                if comments else None
+            ),
+            "new_activity": False,
         }
 
 
