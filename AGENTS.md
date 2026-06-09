@@ -62,10 +62,10 @@ tests/                 # pytest + pytest-asyncio + respx + pytest-textual-snapsh
 ## Run
 
 ```bash
-source ~/.config/jira-env.sh && uv run command-centre
+uv run command-centre
 ```
 
-Needs: `gh auth status` green; `~/.config/jira-env.sh` present (chmod 600); `~/.config/command-centre/config.yaml` (copy `config.example.yaml`). The TUI is interactive — to smoke-test from an agent, launch it backgrounded and read the rendered ANSI from the task output file, then stop the task. Do not expect to drive keystrokes headlessly outside `pilot` tests.
+Needs: `gh auth status` green; `~/.config/command-centre/config.yaml` (copy `config.example.yaml`) with a `jira.auth` block (`base_url` / `email` / `token`, or `token_command`). Env vars `JIRA_BASE_URL` / `JIRA_EMAIL` / `JIRA_API_TOKEN` still override config per-field if set, so the old `source ~/.config/jira-env.sh &&` flow keeps working — but it's no longer required. The TUI is interactive — to smoke-test from an agent, launch it backgrounded and read the rendered ANSI from the task output file, then stop the task. Do not expect to drive keystrokes headlessly outside `pilot` tests.
 
 ## Test
 
