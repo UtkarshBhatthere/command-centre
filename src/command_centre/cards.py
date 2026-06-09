@@ -217,3 +217,51 @@ def pr_card_lines(pr: dict, now: datetime, viewer_login: str = "") -> list[str]:
     footer = f"labels: {labels_part}    branch: {pr.get('head_ref', '')}"
 
     return [identity, status, activity, footer]
+
+
+# ---------------------------------------------------------------------------
+# Issue card (Repository tab — lighter sibling of the PR card)
+# ---------------------------------------------------------------------------
+
+
+def issue_card_title(issue: dict) -> str:
+    """Title row: "◉ #<num>  <title>" (widget colors glyph, appends [role]).
+
+    Issues have no CI/review state, so the glyph is a single neutral
+    open-issue marker — chosen to avoid colliding with the PR ○ glyph.
+    """
+    return f"◉ #{issue['number']}  {issue['title']}"
+
+
+def issue_card_lines(issue: dict, now: datetime) -> list[str]:
+    """The 2 card BODY lines (identity, activity) for an issue.
+
+    Mirrors the PR card minus CI/reviews, diff-size, and labels/branch.
+    Safe when the new fields are absent (older cache payloads): missing
+    timestamps humanize to "", missing counts → "no comments".
+    """
+    # identity
+    identity = (
+        f"{issue.get('author', '')} · "
+        f"opened {humanize_age(issue.get('created_at', ''), now)} · "
+        f"updated {humanize_age(issue.get('updated_at', ''), now)}"
+    )
+
+    # activity
+    lc = last_comment(issue)
+    count = issue.get("comment_count") or 0
+    noun = "comment" if count == 1 else "comments"
+    if issue.get("new_activity") and lc:
+        activity = (
+            f"⬆ {count} {noun} · "
+            f"last: {lc['login']}, {humanize_age(lc['created_at'], now)}"
+        )
+    elif lc:
+        activity = (
+            f"{count} {noun} · "
+            f"last: {lc['login']}, {humanize_age(lc['created_at'], now)}"
+        )
+    else:
+        activity = "no comments"
+
+    return [identity, activity]

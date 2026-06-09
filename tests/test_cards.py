@@ -8,6 +8,8 @@ from command_centre.cards import (
     card_size,
     card_title,
     humanize_age,
+    issue_card_lines,
+    issue_card_title,
     last_comment,
     pr_card_lines,
     reviewers_summary,
@@ -278,3 +280,94 @@ def test_pr_card_lines_no_new_activity_but_has_comments():
     assert not activity.startswith("⬆")
     assert activity.startswith("2 comments ·")
     assert "last: UtkarshBhatthere" in activity
+
+
+# ---------------------------------------------------------------------------
+# issue_card_title / issue_card_lines
+# ---------------------------------------------------------------------------
+
+
+def test_issue_card_title():
+    issue = {"number": 88, "title": "Crash on upgrade"}
+    assert issue_card_title(issue) == "◉ #88  Crash on upgrade"
+
+
+def test_issue_card_lines_identity():
+    issue = {
+        "number": 88,
+        "title": "Crash on upgrade",
+        "author": "bob",
+        "created_at": iso_before(weeks=1),
+        "updated_at": iso_before(days=2),
+        "comment_count": 0,
+        "last_comment": None,
+    }
+    identity, _activity = issue_card_lines(issue, NOW)
+    assert identity == "bob · opened 1w ago · updated 2d ago"
+
+
+def test_issue_card_lines_activity_new():
+    issue = {
+        "number": 88,
+        "title": "Crash on upgrade",
+        "author": "bob",
+        "created_at": iso_before(weeks=1),
+        "updated_at": iso_before(hours=5),
+        "comment_count": 3,
+        "new_activity": True,
+        "last_comment": {"login": "you", "created_at": iso_before(hours=5)},
+    }
+    _identity, activity = issue_card_lines(issue, NOW)
+    assert activity == "⬆ 3 comments · last: you, 5h ago"
+
+
+def test_issue_card_lines_activity_not_new():
+    issue = {
+        "number": 88,
+        "title": "x",
+        "author": "bob",
+        "created_at": iso_before(weeks=1),
+        "updated_at": iso_before(hours=5),
+        "comment_count": 3,
+        "new_activity": False,
+        "last_comment": {"login": "you", "created_at": iso_before(hours=5)},
+    }
+    _identity, activity = issue_card_lines(issue, NOW)
+    assert activity == "3 comments · last: you, 5h ago"
+
+
+def test_issue_card_lines_activity_singular():
+    issue = {
+        "number": 88,
+        "title": "x",
+        "author": "bob",
+        "created_at": iso_before(weeks=1),
+        "updated_at": iso_before(hours=5),
+        "comment_count": 1,
+        "new_activity": False,
+        "last_comment": {"login": "you", "created_at": iso_before(hours=5)},
+    }
+    _identity, activity = issue_card_lines(issue, NOW)
+    assert activity == "1 comment · last: you, 5h ago"
+
+
+def test_issue_card_lines_no_comments():
+    issue = {
+        "number": 88,
+        "title": "x",
+        "author": "bob",
+        "created_at": iso_before(weeks=1),
+        "updated_at": iso_before(hours=5),
+        "comment_count": 0,
+        "last_comment": None,
+    }
+    _identity, activity = issue_card_lines(issue, NOW)
+    assert activity == "no comments"
+
+
+def test_issue_card_lines_missing_fields_safe():
+    # Older cache payloads / minimal fixtures lack the new fields.
+    issue = {"number": 88, "title": "x"}
+    identity, activity = issue_card_lines(issue, NOW)
+    assert identity == " · opened  · updated "
+    assert activity == "no comments"
