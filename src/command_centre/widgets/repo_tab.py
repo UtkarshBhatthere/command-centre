@@ -57,14 +57,19 @@ def pr_tags(pr: dict) -> list[str]:
 
 
 def repo_rollup(repo: dict) -> dict:
-    """Collapsed-line counts over repo['prs'] / repo['issues'] (spec §4)."""
+    """Collapsed-line counts over repo['prs'] / repo['issues'] (spec §4).
+
+    `new` counts new_activity across BOTH prs and issues; ready/action stay
+    PR-only (issues have no CI/review state).
+    """
     prs = repo.get("prs", [])
+    issues = repo.get("issues", [])
     return {
         "ready": sum(1 for p in prs if p.get("primary_state") == "ready"),
-        "new": sum(1 for p in prs if p.get("new_activity")),
+        "new": sum(1 for it in (*prs, *issues) if it.get("new_activity")),
         "action": sum(1 for p in prs if p.get("primary_state") == "action"),
         "prs": len(prs),
-        "issues": len(repo.get("issues", [])),
+        "issues": len(issues),
     }
 
 

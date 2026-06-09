@@ -155,13 +155,28 @@ def _repo():
             {"number": 4, "primary_state": "action", "new_activity": False},
             {"number": 5, "primary_state": "draft", "new_activity": False},
         ],
-        "issues": [{"number": 9}, {"number": 10}],
+        "issues": [
+            {"number": 9, "new_activity": True},
+            {"number": 10, "new_activity": False},
+        ],
     }
 
 
 def test_repo_rollup_counts():
     r = repo_rollup(_repo())
-    assert r == {"ready": 3, "new": 2, "action": 1, "prs": 5, "issues": 2}
+    # new = 2 PRs (#1, #3) + 1 issue (#9) with new_activity
+    assert r == {"ready": 3, "new": 3, "action": 1, "prs": 5, "issues": 2}
+
+
+def test_repo_rollup_issue_without_new_activity_key():
+    repo = {
+        "name": "r/r",
+        "error": None,
+        "prs": [{"number": 1, "primary_state": "ready", "new_activity": False}],
+        "issues": [{"number": 9}],  # no new_activity key
+    }
+    r = repo_rollup(repo)
+    assert r["new"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -173,7 +188,7 @@ def test_repo_rollup_label_full():
     label = repo_rollup_label(_repo())
     assert label.startswith("canonical/microceph")
     assert "●3 ready" in label
-    assert "⬆2 new" in label
+    assert "⬆3 new" in label
     assert "⚠1 action" in label
     assert "·5 PR" in label
     assert "·2 iss" in label
