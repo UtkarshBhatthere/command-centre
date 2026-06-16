@@ -2,6 +2,8 @@
 name = "command-centre"
 version = "0.1.0"
 description = "TUI dashboard for Canonical Ceph Jira + GitHub work."
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "textual>=0.80",
